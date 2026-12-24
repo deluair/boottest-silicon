@@ -1,0 +1,478 @@
+/*
+ * Matched C -O3 -mcpu=native baseline for Roodman-Nielsen-MacKinnon-Webb (2019)
+ * Wild Cluster Bootstrap (`boottest`) on `C2SWCB01` binaries.
+ *
+ * Implements the EXACT same algorithm as silicon/kernel_boottest.py:
+ *   1. OLS + partial-pivot Gauss-Jordan (X'X)^-1 + CRV1 SE & t_orig
+ *   2. WCR (restricted null) or WCU (unrestricted) residual formation
+ *   3. O(N*K + G*K^2) cluster-sufficient-statistic collapse (S_g, W_g, C0, H)
+ *   4. Exact Gray-code Rademacher enumeration (2^(G-1) symmetric pairs, refresh every 64 steps)
+ *      OR deterministic SplitMix64 counter-based Rademacher Monte Carlo (B draws)
+ *
+ * Compile single-core:
+ *   clang -O3 -mcpu=native -lm baselines/c/boottest.c -o build/c_boottest
+ * Compile multi-core (pthreads):
+ *   clang -O3 -mcpu=native -DUSE_PTHREADS -pthread -lm baselines/c/boottest.c -o build/c_boottest_mt
+ */
+
+#include <fcntl.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifdef USE_PTHREADS
+#include <pthread.h>
+#endif
+
+#define MAGIC_U64 0x3130424357533243ULL /* "C2SWCB01" little-endian */
+#define MAX_K 16
+
+static inline uint64_t splitmix64_step(uint64_t idx, uint64_t seed) {
+    uint64_t z = seed + idx * 0x9E3779B97F4A7C15ULL;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+}
+
+static inline double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
+    return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;
+}
+
+static int invert_matrix(const double *A, double *Ainv, uint64_t K) {
+    double aug[MAX_K][2 * MAX_K];
+    for (uint64_t i = 0; i < K; ++i) {
+        for (uint64_t j = 0; j < K; ++j) {
+            aug[i][j] = A[i * K + j];
+            aug[i][K + j] = (i == j) ? 1.0 : 0.0;
+        }
+    }
+    for (uint64_t col = 0; col < K; ++col) {
+        uint64_t piv = col;
+        double maxv = fabs(aug[col][col]);
+        for (uint64_t r = col + 1; r < K; ++r) {
+            double v = fabs(aug[r][col]);
+            if (v > maxv) {
+                maxv = v;
+                piv = r;
+            }
+        }
+        if (maxv < 1e-18) return -1;
+        if (piv != col) {
+            for (uint64_t j = 0; j < 2 * K; ++j) {
+                double tmp = aug[col][j];
+                aug[col][j] = aug[piv][j];
+                aug[piv][j] = tmp;
+            }
+        }
+        double inv_diag = 1.0 / aug[col][col];
+        for (uint64_t j = 0; j < 2 * K; ++j) {
+            aug[col][j] *= inv_diag;
+        }
+        for (uint64_t r = 0; r < K; ++r) {
+            if (r == col) continue;
+            double f = aug[r][col];
+            for (uint64_t j = 0; j < 2 * K; ++j) {
+                aug[r][j] -= f * aug[col][j];
+            }
+        }
+    }
+    for (uint64_t i = 0; i < K; ++i) {
+        for (uint64_t j = 0; j < K; ++j) {
+            Ainv[i * K + j] = aug[i][K + j];
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    const double *S0;
+    const double *W;
+    const double *c;
+    const double *H;
+    double C0;
+    double thresh;
+    uint64_t G;
+    uint64_t K;
+    uint64_t seed;
+    uint64_t b_start;
+    uint64_t b_end;
+    uint64_t exceed;
+} mc_job_t;
+
+static void run_mc_range(mc_job_t *job) {
+    const uint64_t G = job->G;
+    const uint64_t K = job->K;
+    const uint64_t n_chunks = (G + 63) / 64;
+    const double *S0 = job->S0;
+    const double *W = job->W;
+    const double *c = job->c;
+    const double *H = job->H;
+    const double C0 = job->C0;
+    const double thresh = job->thresh;
+    const uint64_t seed = job->seed;
+
+    uint64_t exceed = 0;
+    double T[MAX_K];
+    double U[MAX_K];
+
+    for (uint64_t b = job->b_start; b < job->b_end; ++b) {
+        for (uint64_t k = 0; k < K; ++k) {
+            T[k] = 0.0;
+            U[k] = 0.0;
+        }
+        for (uint64_t ch = 0; ch < n_chunks; ++ch) {
+            uint64_t bits = splitmix64_step(b * n_chunks + ch + 1, seed);
+            uint64_t g_start = ch * 64;
+            uint64_t g_end = (g_start + 64 < G) ? (g_start + 64) : G;
+            for (uint64_t g = g_start; g < g_end; ++g) {
+                double sgn = (bits & 1ULL) ? -1.0 : 1.0;
+                bits >>= 1;
+                const double *sg = S0 + g * K;
+                const double *wg = W + g * K;
+                for (uint64_t k = 0; k < K; ++k) {
+                    T[k] += sgn * sg[k];
+                    U[k] += sgn * wg[k];
+                }
+            }
+        }
+        double num = 0.0;
+        double ut = 0.0;
+        double tht = 0.0;
+        for (uint64_t i = 0; i < K; ++i) {
+            num += c[i] * T[i];
+            ut += U[i] * T[i];
+            double hi = 0.0;
+            const double *Hrow = H + i * K;
+            for (uint64_t j = 0; j < K; ++j) {
+                hi += Hrow[j] * T[j];
+            }
+            tht += T[i] * hi;
+        }
+        double den_sq = C0 - 2.0 * ut + tht;
+        if (den_sq <= 0.0 || (num * num) > (thresh * den_sq)) {
+            exceed++;
+        }
+    }
+    job->exceed = exceed;
+}
+
+#ifdef USE_PTHREADS
+static void *mc_thread_fn(void *arg) {
+    run_mc_range((mc_job_t *)arg);
+    return NULL;
+}
+#endif
+
+int main(int argc, char **argv) {
+    if (argc < 2) return 1;
+    int fd = open(argv[1], O_RDONLY);
+    if (fd < 0) return 2;
+
+    uint64_t hdr[8];
+    if (read(fd, hdr, 64) != 64) {
+        close(fd);
+        return 3;
+    }
+    if (hdr[0] != MAGIC_U64) {
+        close(fd);
+        return 4;
+    }
+
+    uint64_t N = hdr[1];
+    uint64_t K = hdr[2];
+    uint64_t G = hdr[3];
+    uint64_t test_col = hdr[4];
+    uint64_t flags = hdr[5];
+    uint64_t B = hdr[6];
+    uint64_t seed = hdr[7];
+
+    if (K == 0 || K > MAX_K || G < 2 || test_col >= K) {
+        close(fd);
+        return 5;
+    }
+
+    if (argc >= 3) {
+        uint64_t b_arg = strtoull(argv[2], NULL, 10);
+        if (b_arg > 0) {
+            B = b_arg;
+            flags &= ~2ULL; /* switch to MC with B draws */
+        }
+    }
+    if (argc >= 4) {
+        const char *m = argv[3];
+        if (strcmp(m, "wcu") == 0 || m[0] == 'u' || m[0] == 'U' || m[0] == '0') {
+            flags &= ~1ULL; /* WCU */
+        } else if (strcmp(m, "wcr") == 0 || m[0] == 'r' || m[0] == 'R' || m[0] == '1') {
+            flags |= 1ULL; /* WCR */
+        } else if (m[0] == 'e' || m[0] == 'E') {
+            flags |= 2ULL; /* exact Gray-code */
+        }
+    }
+
+    size_t file_size = 64 + (size_t)(K + 1) * (size_t)N * sizeof(double) + (size_t)N * sizeof(uint32_t);
+    const unsigned char *base = (const unsigned char *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (base == MAP_FAILED) return 3;
+
+    const double *y = (const double *)(base + 64);
+    const double *X = y + N;
+    const uint32_t *cl = (const uint32_t *)(X + K * N);
+
+    double t0_ms = now_ms();
+
+    /* Stage 1: Gram matrix X'X and X'y */
+    double XtX[MAX_K * MAX_K];
+    double Xty[MAX_K];
+    for (uint64_t a = 0; a < K; ++a) {
+        const double *Xa = X + a * N;
+        double sy = 0.0;
+        for (uint64_t i = 0; i < N; ++i) sy += Xa[i] * y[i];
+        Xty[a] = sy;
+        for (uint64_t b = a; b < K; ++b) {
+            const double *Xb = X + b * N;
+            double s = 0.0;
+            for (uint64_t i = 0; i < N; ++i) s += Xa[i] * Xb[i];
+            XtX[a * K + b] = s;
+            XtX[b * K + a] = s;
+        }
+    }
+
+    double XtX_inv[MAX_K * MAX_K];
+    if (invert_matrix(XtX, XtX_inv, K) != 0) return 6;
+
+    double beta[MAX_K];
+    double c[MAX_K];
+    for (uint64_t a = 0; a < K; ++a) {
+        double s = 0.0;
+        for (uint64_t b = 0; b < K; ++b) s += XtX_inv[a * K + b] * Xty[b];
+        beta[a] = s;
+        c[a] = XtX_inv[a * K + test_col];
+    }
+
+    /* Unrestricted residuals + CRV1 score collapse */
+    double *e_u = (double *)malloc((size_t)N * sizeof(double));
+    double *e0 = (double *)malloc((size_t)N * sizeof(double));
+    double *S_u = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *S0 = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *Q = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *P = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *W = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *a_vec = (double *)calloc((size_t)G, sizeof(double));
+
+    double beta_r[MAX_K];
+    int restricted = (flags & 1ULL) != 0;
+    if (restricted) {
+        double ratio = beta[test_col] / XtX_inv[test_col * K + test_col];
+        for (uint64_t j = 0; j < K; ++j) beta_r[j] = beta[j] - ratio * c[j];
+    }
+
+    for (uint64_t i = 0; i < N; ++i) {
+        double yhat = 0.0;
+        double wi = 0.0;
+        for (uint64_t j = 0; j < K; ++j) {
+            double xij = X[j * N + i];
+            yhat += xij * beta[j];
+            wi += xij * c[j];
+        }
+        double ei = y[i] - yhat;
+        e_u[i] = ei;
+        double e0i = ei;
+        if (restricted) {
+            double yhat_r = 0.0;
+            for (uint64_t j = 0; j < K; ++j) yhat_r += X[j * N + i] * beta_r[j];
+            e0i = y[i] - yhat_r;
+        }
+        e0[i] = e0i;
+        uint32_t g = cl[i];
+        double *su_g = S_u + (size_t)g * K;
+        double *s0_g = S0 + (size_t)g * K;
+        double *q_g = Q + (size_t)g * K;
+        for (uint64_t j = 0; j < K; ++j) {
+            double xij = X[j * N + i];
+            su_g[j] += xij * ei;
+            s0_g[j] += xij * e0i;
+            q_g[j] += wi * xij;
+        }
+    }
+
+    double v0_unscaled = 0.0;
+    for (uint64_t g = 0; g < G; ++g) {
+        double sc = 0.0;
+        for (uint64_t j = 0; j < K; ++j) sc += S_u[g * K + j] * c[j];
+        v0_unscaled += sc * sc;
+    }
+
+    double qc = ((double)G / (double)(G - 1)) * ((double)(N - 1) / (double)(N - K));
+    double se_crv1 = sqrt(qc * v0_unscaled);
+    double t_orig = beta[test_col] / se_crv1;
+    double t_unscaled_sq = (beta[test_col] * beta[test_col]) / v0_unscaled;
+    double thresh = t_unscaled_sq * (1.0 + 1e-12);
+
+    /* Stage 2: Cluster-sufficient statistics P = Q * XtX_inv, a = S0 * c, C0, H = P'P, W = a * P */
+    double C0 = 0.0;
+    double H[MAX_K * MAX_K];
+    memset(H, 0, sizeof(H));
+    for (uint64_t g = 0; g < G; ++g) {
+        double ag = 0.0;
+        for (uint64_t j = 0; j < K; ++j) ag += S0[g * K + j] * c[j];
+        a_vec[g] = ag;
+        C0 += ag * ag;
+        double *pg = P + g * K;
+        double *wg = W + g * K;
+        const double *qg = Q + g * K;
+        for (uint64_t j = 0; j < K; ++j) {
+            double pj = 0.0;
+            for (uint64_t m = 0; m < K; ++m) pj += qg[m] * XtX_inv[m * K + j];
+            pg[j] = pj;
+            wg[j] = ag * pj;
+        }
+        for (uint64_t i = 0; i < K; ++i) {
+            for (uint64_t j = 0; j < K; ++j) {
+                H[i * K + j] += pg[i] * pg[j];
+            }
+        }
+    }
+
+    int use_exact = ((flags & 2ULL) != 0) && (G <= 16);
+    uint64_t total_draws = 0;
+    uint64_t exceed_cnt = 0;
+
+    if (use_exact) {
+        /* Exact symmetric Gray-code Rademacher enumeration: 2^(G-1) steps with v_{G-1}=+1 */
+        uint64_t half_draws = 1ULL << (G - 1);
+        total_draws = 1ULL << G;
+        double sgn[32];
+        double T[MAX_K];
+        double U[MAX_K];
+        for (uint64_t g = 0; g < G; ++g) sgn[g] = 1.0;
+        for (uint64_t k = 0; k < K; ++k) {
+            T[k] = 0.0;
+            U[k] = 0.0;
+            for (uint64_t g = 0; g < G; ++g) {
+                T[k] += S0[g * K + k];
+                U[k] += W[g * K + k];
+            }
+        }
+        for (uint64_t m = 0; m < half_draws; ++m) {
+            if (m > 0) {
+                uint64_t gflip = (uint64_t)__builtin_ctzll(m);
+                sgn[gflip] = -sgn[gflip];
+                if ((m & 63ULL) == 0) {
+                    /* Periodic drift refresh */
+                    for (uint64_t k = 0; k < K; ++k) {
+                        double tk = 0.0, uk = 0.0;
+                        for (uint64_t g = 0; g < G; ++g) {
+                            tk += sgn[g] * S0[g * K + k];
+                            uk += sgn[g] * W[g * K + k];
+                        }
+                        T[k] = tk;
+                        U[k] = uk;
+                    }
+                } else {
+                    double delta = 2.0 * sgn[gflip];
+                    const double *sg = S0 + gflip * K;
+                    const double *wg = W + gflip * K;
+                    for (uint64_t k = 0; k < K; ++k) {
+                        T[k] += delta * sg[k];
+                        U[k] += delta * wg[k];
+                    }
+                }
+            }
+            double num = 0.0, ut = 0.0, tht = 0.0;
+            for (uint64_t i = 0; i < K; ++i) {
+                num += c[i] * T[i];
+                ut += U[i] * T[i];
+                double hi = 0.0;
+                for (uint64_t j = 0; j < K; ++j) hi += H[i * K + j] * T[j];
+                tht += T[i] * hi;
+            }
+            double den_sq = C0 - 2.0 * ut + tht;
+            if (den_sq <= 0.0 || (num * num) > (thresh * den_sq)) {
+                exceed_cnt += 2;
+            }
+        }
+    } else {
+        total_draws = B;
+#ifdef USE_PTHREADS
+        long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+        if (ncpu < 1) ncpu = 1;
+        if (ncpu > 16) ncpu = 16;
+        uint64_t nthreads = (uint64_t)ncpu;
+        if (B < 2000) nthreads = 1;
+        pthread_t th[16];
+        mc_job_t jobs[16];
+        uint64_t base_chunk = B / nthreads;
+        uint64_t rem = B % nthreads;
+        uint64_t cur = 0;
+        for (uint64_t t = 0; t < nthreads; ++t) {
+            uint64_t cnt = base_chunk + (t < rem ? 1 : 0);
+            jobs[t].S0 = S0;
+            jobs[t].W = W;
+            jobs[t].c = c;
+            jobs[t].H = H;
+            jobs[t].C0 = C0;
+            jobs[t].thresh = thresh;
+            jobs[t].G = G;
+            jobs[t].K = K;
+            jobs[t].seed = seed;
+            jobs[t].b_start = cur;
+            jobs[t].b_end = cur + cnt;
+            jobs[t].exceed = 0;
+            cur += cnt;
+            if (nthreads > 1) pthread_create(&th[t], NULL, mc_thread_fn, &jobs[t]);
+            else run_mc_range(&jobs[t]);
+        }
+        for (uint64_t t = 0; t < nthreads; ++t) {
+            if (nthreads > 1) pthread_join(th[t], NULL);
+            exceed_cnt += jobs[t].exceed;
+        }
+#else
+        mc_job_t job = {S0, W, c, H, C0, thresh, G, K, seed, 0, B, 0};
+        run_mc_range(&job);
+        exceed_cnt = job.exceed;
+#endif
+    }
+
+    double compute_ms = now_ms() - t0_ms;
+    double p_val = (double)exceed_cnt / (double)total_draws;
+
+    printf("N_OBS=%llu\n", (unsigned long long)N);
+    printf("K_REGS=%llu\n", (unsigned long long)K);
+    printf("N_CLUSTERS=%llu\n", (unsigned long long)G);
+    printf("TEST_COL=%llu\n", (unsigned long long)test_col);
+    printf("MODE=%s\n", restricted ? "WCR" : "WCU");
+    printf("METHOD=%s\n", use_exact ? "EXACT_GRAY" : "MC_RADEMACHER");
+    printf("B_DRAWS=%llu\n", (unsigned long long)total_draws);
+    printf("EXCEED_COUNT=%llu\n", (unsigned long long)exceed_cnt);
+    printf("BETA_TEST=%.16e\n", beta[test_col]);
+    printf("SE_CRV1=%.16e\n", se_crv1);
+    printf("T_ORIG=%.16e\n", t_orig);
+    printf("P_VALUE=%.16e\n", p_val);
+    if (use_exact) {
+        printf("P_EXACT_GRAY=%.16e\n", p_val);
+    } else if (total_draws == 9999) {
+        printf("P_MC_9999=%.16e\n", p_val);
+    } else {
+        printf("P_MC=%.16e\n", p_val);
+    }
+    printf("COMPUTE_MS=%.16e\n", compute_ms);
+
+    free(e_u);
+    free(e0);
+    free(S_u);
+    free(S0);
+    free(Q);
+    free(P);
+    free(W);
+    free(a_vec);
+    munmap((void *)base, file_size);
+    return 0;
+}

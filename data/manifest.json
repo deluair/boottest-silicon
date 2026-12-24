@@ -1,0 +1,112 @@
+{
+  "format": "C2SWCB01",
+  "sources": [
+    "Stata sysuse nlsw88 (National Longitudinal Survey of Young Women, 1988 extract; N=1,855, G=12)",
+    "IMF PortWatch Daily Chokepoint Transits (2019-2026; N=80,332, G=28 global maritime chokepoints)"
+  ],
+  "files": [
+    {
+      "file": "data/nlsw88_union.bin",
+      "size_bytes": 96524,
+      "sha256": "1baadd07391f83c9db6ac372e0b219a64e879c9b2a54da86622ad781b5e8a291",
+      "N": 1855,
+      "K": 5,
+      "G": 12,
+      "test_col": 2,
+      "flags": 3,
+      "B": 9999,
+      "seed": 12345,
+      "description": "Stata sysuse nlsw88 (1988 NLSW): wage ~ tenure + ttl_exp + union + collgrad + _cons, clustered by 12 industries (H0: union = 0, exact 2^12 = 4,096 Rademacher enumeration)",
+      "oracle_stata": {
+        "stata_version": "StataNow 19.5 SE",
+        "boottest_version": "4.5.5 (24 October 2026, David Roodman)",
+        "command_wcr": "regress wage tenure ttl_exp union collgrad, vce(cluster industry); boottest union, reps(9999) nograph noci",
+        "command_wcu": "regress wage tenure ttl_exp union collgrad, vce(cluster industry); boottest union, reps(9999) nonull nograph noci",
+        "beta_test": 0.9168112971127033,
+        "se_crv1": 0.3973661572463525,
+        "t_orig": 2.3072203819922033,
+        "p_exact_wcr": 0.04345703125,
+        "p_exact_wcu": 0.03564453125,
+        "exact_draws": 4096
+      },
+      "oracle_shared_rng_mc9999_wcr": {
+        "beta_test": 0.9168112971127176,
+        "se_crv1": 0.3973661572463557,
+        "t_orig": 2.3072203819922206,
+        "exceed_count": 413,
+        "p_mc": 0.041304130413041304
+      }
+    },
+    {
+      "file": "data/nlsw88_tenure.bin",
+      "size_bytes": 96524,
+      "sha256": "3f0133b0acda549769def076e83f6def7d29fc560abc62603c78bcd5ae04cfd1",
+      "N": 1855,
+      "K": 5,
+      "G": 12,
+      "test_col": 0,
+      "flags": 3,
+      "B": 9999,
+      "seed": 12345,
+      "description": "Stata sysuse nlsw88 (1988 NLSW): wage ~ tenure + ttl_exp + union + collgrad + _cons, clustered by 12 industries (H0: tenure = 0, exact 2^12 = 4,096 Rademacher enumeration)",
+      "oracle_stata": {
+        "stata_version": "StataNow 19.5 SE",
+        "boottest_version": "4.5.5 (24 October 2026, David Roodman)",
+        "command_wcr": "regress wage tenure ttl_exp union collgrad, vce(cluster industry); boottest tenure, reps(9999) nograph noci",
+        "command_wcu": "regress wage tenure ttl_exp union collgrad, vce(cluster industry); boottest tenure, reps(9999) nonull nograph noci",
+        "beta_test": 0.040159893974798404,
+        "se_crv1": 0.015133711880783144,
+        "t_orig": 2.6536711079978748,
+        "p_exact_wcr": 0.06005859375,
+        "p_exact_wcu": 0.00390625,
+        "exact_draws": 4096
+      }
+    },
+    {
+      "file": "data/portwatch_80k.bin",
+      "size_bytes": 4819984,
+      "sha256": "eed64871c7a16faea8ac913e9c328eebfd5efefc268483c926836bb2c5860eff",
+      "N": 80332,
+      "K": 6,
+      "G": 28,
+      "test_col": 3,
+      "flags": 1,
+      "B": 9999,
+      "seed": 12345,
+      "description": "IMF PortWatch Daily Chokepoint Transits (2019-2026): daily capacity ~ 5 vessel classes + _cons, clustered by 28 global maritime chokepoints (H0: n_roro = 0, B=9,999 / 99,999 Rademacher MC)",
+      "source_portwatch_sha256": "b3fdf146e6d5ae453bd310e4786c62f9528c663f60b8466727be3732141c2654",
+      "oracle_stata": {
+        "stata_version": "StataNow 19.5 SE",
+        "boottest_version": "4.5.5 (24 October 2026, David Roodman)",
+        "command_wcr_9999": "regress y x0 x1 x2 x3 x4, vce(cluster port); boottest x3, reps(9999) seed(12345) nograph noci",
+        "command_wcr_99999": "regress y x0 x1 x2 x3 x4, vce(cluster port); boottest x3, reps(99999) seed(12345) nograph noci",
+        "beta_test": 0.03819386021258345,
+        "se_crv1": 0.02519518668181812,
+        "t_orig": 1.5159189211384452,
+        "p_stata_mc_9999": 0.17411741174117412,
+        "p_stata_mc_99999": 0.17794177941779418
+      },
+      "oracle_shared_rng_mc9999_wcr": {
+        "beta_test": 0.03819386021223936,
+        "se_crv1": 0.02519518668175914,
+        "t_orig": 1.515918921128337,
+        "exceed_count": 1712,
+        "p_mc": 0.1712171217121712
+      },
+      "oracle_shared_rng_mc9999_wcu": {
+        "beta_test": 0.03819386021223936,
+        "se_crv1": 0.02519518668175914,
+        "t_orig": 1.515918921128337,
+        "exceed_count": 1525,
+        "p_mc": 0.15251525152515252
+      },
+      "oracle_shared_rng_mc99999_wcr": {
+        "beta_test": 0.03819386021223936,
+        "se_crv1": 0.02519518668175914,
+        "t_orig": 1.515918921128337,
+        "exceed_count": 17407,
+        "p_mc": 0.17407174071740716
+      }
+    }
+  ]
+}
