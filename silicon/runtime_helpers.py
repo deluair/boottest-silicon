@@ -226,7 +226,9 @@ def emit_print_newline(asm: Arm64Asm, lbl: str | None = None) -> None:
 def emit_print_f64_17_subroutine(asm: Arm64Asm, fn_label: str = "_print_f64_17") -> None:
     """Emit standalone raw ARM64 subroutine printing D0 with 17 significant digits (`%.16e`).
 
-    Zero libc, zero snprintf! Accurate to < 2e-16 relative error for all normal FP64 values.
+    Zero libc, zero snprintf! Uses iterative base-10 scaling (typically within 1-2 ULPs of
+    correctly rounded IEEE-754 decimal conversion, < 2e-15 relative error for normal FP64)
+    and guards NaN / +/-Inf before scaling so normalization loops always terminate.
     Preserves callee-saved x19-x28, FP, LR; clobbers x0-x16, d0-d5.
     Never emits `mov x*, sp`.
     """
@@ -235,16 +237,53 @@ def emit_print_f64_17_subroutine(asm: Arm64Asm, fn_label: str = "_print_f64_17")
     scale1e8_lbl = f"{fn_label}_scale1e8"
     half_lbl = f"{fn_label}_half"
     zero_str_lbl = f"{fn_label}_zero_str"
+    nan_str_lbl = f"{fn_label}_nan_str"
+    inf_str_lbl = f"{fn_label}_inf_str"
+    ninf_str_lbl = f"{fn_label}_ninf_str"
     asm.add_f64_const(ten_lbl, 10.0)
     asm.add_f64_const(one_lbl, 1.0)
     asm.add_f64_const(scale1e8_lbl, 100_000_000.0)
     asm.add_f64_const(half_lbl, 0.5)
     asm.add_rodata(zero_str_lbl, b"0.0000000000000000e+00", align=4)
+    asm.add_rodata(nan_str_lbl, b"nan", align=4)
+    asm.add_rodata(inf_str_lbl, b"inf", align=4)
+    asm.add_rodata(ninf_str_lbl, b"-inf", align=4)
 
     asm.label(fn_label)
     asm.stp_pre(FP, LR, SP, -16)
     asm.sub_imm(SP, SP, 64)  # buffer at SP + 16 .. SP + 63 (48 bytes)
 
+    # Guard IEEE-754 NaN / +/-Inf (biased exponent == 0x7FF) before normalization loops
+    finite_lbl = f"{fn_label}_finite"
+    is_inf_lbl = f"{fn_label}_is_inf"
+    is_pos_inf_lbl = f"{fn_label}_is_pos_inf"
+    special_write_lbl = f"{fn_label}_special_write"
+    asm.fmov_x_d(6, 0)
+    asm.ubfx(7, 6, 52, 11)
+    asm.cmp_imm(7, 0x7FF)
+    asm.b_cond("ne", finite_lbl)
+    asm.lsl_imm(8, 6, 12)  # mantissa in top 52 bits (0 iff +/-Inf)
+    asm.cbz(8, is_inf_lbl)
+    asm.adr(1, nan_str_lbl)
+    asm.movz(2, 3)
+    asm.b(special_write_lbl)
+    asm.label(is_inf_lbl)
+    asm.tbz(6, 63, is_pos_inf_lbl)
+    asm.adr(1, ninf_str_lbl)
+    asm.movz(2, 4)
+    asm.b(special_write_lbl)
+    asm.label(is_pos_inf_lbl)
+    asm.adr(1, inf_str_lbl)
+    asm.movz(2, 3)
+    asm.label(special_write_lbl)
+    asm.movz(0, 1)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.add_imm(SP, SP, 64)
+    asm.ldp_post(FP, LR, SP, 16)
+    asm.ret()
+
+    asm.label(finite_lbl)
     # Zero fast path
     asm.fcmp_d_zero(0)
     nonzero_lbl = f"{fn_label}_nonzero"

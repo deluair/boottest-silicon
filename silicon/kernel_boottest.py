@@ -30,7 +30,9 @@ from silicon.macho import emit_macho_arm64
 from silicon.runtime_helpers import (
     MAP_PRIVATE,
     PROT_READ,
+    SEEK_END,
     SYS_CLOSE,
+    SYS_LSEEK,
     SYS_MMAP,
     SYS_MUNMAP,
     SYS_OPEN,
@@ -202,22 +204,35 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.ldr(26, 10, 56)  # seed
     asm.add_imm(SP, SP, 80)
 
-    # Validate 1 <= K <= 16, G >= 2, test_col < K
+    # Validate unsigned bounds: 1 <= K <= 16, 2 <= G <= 2^28, test_col < K, K < N <= 2^28
     asm.cbnz(21, "_k_nz")
     emit_exit(asm, 5)
     asm.label("_k_nz")
     asm.cmp_imm(21, 16)
-    asm.b_cond("le", "_k_ok")
+    asm.b_cond("ls", "_k_ok")
     emit_exit(asm, 5)
     asm.label("_k_ok")
     asm.cmp_imm(22, 2)
-    asm.b_cond("ge", "_g_ok")
+    asm.b_cond("hs", "_g_ok")
     emit_exit(asm, 5)
     asm.label("_g_ok")
+    asm.mov_imm64(9, 1 << 28)
+    asm.cmp(22, 9)
+    asm.b_cond("ls", "_g_hi_ok")
+    emit_exit(asm, 5)
+    asm.label("_g_hi_ok")
     asm.cmp(23, 21)
-    asm.b_cond("lt", "_tc_ok")
+    asm.b_cond("lo", "_tc_ok")
     emit_exit(asm, 5)
     asm.label("_tc_ok")
+    asm.cmp(19, 21)
+    asm.b_cond("hi", "_n_gt_k_ok")
+    emit_exit(asm, 5)
+    asm.label("_n_gt_k_ok")
+    asm.cmp(19, 9)
+    asm.b_cond("ls", "_n_hi_ok")
+    emit_exit(asm, 5)
+    asm.label("_n_hi_ok")
 
     # Optional CLI override argv[2] = B_override (>0 sets B and switches to MC)
     _ld_s(asm, 9, S_ARGC)
@@ -238,12 +253,14 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     _ld_s(asm, 10, S_ARGV)
     asm.ldr(11, 10, 24)  # argv[3]
     asm.ldrb(12, 11, 0)  # first char
-    # If 'w' or 'W', inspect third char argv[3][2] (e.g. "wcu" -> 'u', "wcr" -> 'r')
+    # If 'w' or 'W', safely inspect argv[3][1] != 0 then argv[3][2] ("wcu"/"WCU"/"wcr"/"WCR")
     asm.cmp_imm(12, ord("w"))
     asm.b_cond("eq", "_cli_mode_w")
     asm.cmp_imm(12, ord("W"))
     asm.b_cond("ne", "_cli_mode_eval")
     asm.label("_cli_mode_w")
+    asm.ldrb(13, 11, 1)
+    asm.cbz(13, "_cli_done")
     asm.ldrb(12, 11, 2)
 
     asm.label("_cli_mode_eval")
@@ -281,6 +298,15 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.orr_reg(24, 24, 13)
 
     asm.label("_cli_done")
+    # Require B > 0 whenever Monte Carlo mode will execute (not exact or G > 16)
+    asm.tbz(24, 1, "_chk_b_nz")
+    asm.cmp_imm(22, 16)
+    asm.b_cond("ls", "_b_ok")
+    asm.label("_chk_b_nz")
+    asm.cbnz(25, "_b_ok")
+    emit_exit(asm, 5)
+    asm.label("_b_ok")
+
     _st_s(asm, 19, S_N)
     _st_s(asm, 21, S_K)
     _st_s(asm, 22, S_G)
@@ -291,7 +317,7 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
 
     # K_pad: 6 if K <= 6 (register-resident fast path!), else (K + 1) & ~1
     asm.cmp_imm(21, 6)
-    asm.b_cond("gt", "_kpad_gt6")
+    asm.b_cond("hi", "_kpad_gt6")
     asm.movz(27, 6)
     asm.b("_kpad_done")
     asm.label("_kpad_gt6")
@@ -308,6 +334,21 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.add(1, 1, 19, shift_lsl=2)  # + N*4
     asm.add_imm(1, 1, 64)
     _st_s(asm, 1, S_FILE_SIZE)
+
+    # Validate actual file size via SYS_lseek(fd, 0, SEEK_END) >= expected file_size
+    asm.mov(0, 20)
+    asm.movz(1, 0)
+    asm.movz(2, SEEK_END)
+    asm.movz(16, SYS_LSEEK)
+    asm.svc(0x80)
+    asm.b_cond("cc", "_lseek_ok")
+    emit_exit(asm, 3)
+    asm.label("_lseek_ok")
+    _ld_s(asm, 1, S_FILE_SIZE)
+    asm.cmp(0, 1)
+    asm.b_cond("hs", "_fsize_ok")
+    emit_exit(asm, 3)
+    asm.label("_fsize_ok")
 
     # SYS_mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0)
     asm.movz(0, 0)
@@ -337,6 +378,20 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.mul(1, 21, 19)
     asm.add(0, 0, 1, shift_lsl=3)
     _st_s(asm, 0, S_IN_CL)
+
+    # Validate 0 <= cl[i] < G for all observations before workspace allocation & compute timer
+    asm.movz(4, 0)
+    asm.label("_cl_chk_loop")
+    asm.cmp(4, 19)
+    asm.b_cond("hs", "_cl_chk_done")
+    asm.ldr_w_reg_lsl2(5, 0, 4)
+    asm.cmp(5, 22)
+    asm.b_cond("lo", "_cl_i_ok")
+    emit_exit(asm, 7)
+    asm.label("_cl_i_ok")
+    asm.add_imm(4, 4, 1)
+    asm.b("_cl_chk_loop")
+    asm.label("_cl_chk_done")
 
     # Bump-allocate contiguous RW workspace (zero-initialized by XNU MAP_ANON!)
     # x19 = N, x20 = K, x22 = G, x27 = K_pad, x21 = bump offset
@@ -509,9 +564,10 @@ def _emit_copy_neon_subroutine(asm: Arm64Asm) -> None:
 
 
 def _emit_gauss_jordan_subroutine(asm: Arm64Asm) -> None:
-    """Partial-pivot Gauss-Jordan inverse: (x0=A, x1=Ainv, x2=aug, x3=K)."""
+    """Partial-pivot Gauss-Jordan inverse: (x0=A, x1=Ainv, x2=aug, x3=K). Exits 6 if singular."""
     asm.add_f64_const("_gj_one", 1.0)
     asm.add_f64_const("_gj_zero", 0.0)
+    asm.add_f64_const("_gj_eps", 1e-18)
 
     asm.label("_gauss_jordan")
     asm.stp_pre(FP, LR, SP, -16)
@@ -582,6 +638,19 @@ def _emit_gauss_jordan_subroutine(asm: Arm64Asm) -> None:
     asm.b("_gj_piv_scan")
 
     asm.label("_gj_piv_found")
+    # Reject singular / NaN / Inf pivot (|pivot| < 1e-18 or non-finite -> exit 6)
+    asm.ldr_d_lit(1, "_gj_eps")
+    asm.fcmp_d(0, 1)
+    asm.b_cond("ge", "_gj_piv_ge_eps")
+    emit_exit(asm, 6)
+    asm.label("_gj_piv_ge_eps")
+    asm.fmov_x_d(9, 0)
+    asm.ubfx(9, 9, 52, 11)
+    asm.cmp_imm(9, 0x7FF)
+    asm.b_cond("ne", "_gj_piv_finite")
+    emit_exit(asm, 6)
+    asm.label("_gj_piv_finite")
+
     # Swap rows col and piv if piv != col
     asm.cmp(5, 4)
     asm.b_cond("eq", "_gj_no_swap")
@@ -771,6 +840,16 @@ def _emit_stage1_ols_and_crv1(asm: Arm64Asm) -> None:
     # Compute restricted beta_r = beta - (beta[test_col] / XtX_inv[tc, tc]) * c
     asm.madd(8, 25, 20, 25)
     asm.ldr_d_reg_lsl3(1, 21, 8)  # XtX_inv[tc, tc]
+    asm.fcmp_d_zero(1)
+    asm.b_cond("gt", "_xtx_tc_pos")
+    emit_exit(asm, 6)
+    asm.label("_xtx_tc_pos")
+    asm.fmov_x_d(9, 1)
+    asm.ubfx(9, 9, 52, 11)
+    asm.cmp_imm(9, 0x7FF)
+    asm.b_cond("ne", "_xtx_tc_fin")
+    emit_exit(asm, 6)
+    asm.label("_xtx_tc_fin")
     asm.fdiv_d(2, 0, 1)  # d2 = ratio
     _ld_s(asm, 26, S_BETA_R)
     asm.movz(4, 0)
@@ -938,6 +1017,17 @@ def _emit_stage1_ols_and_crv1(asm: Arm64Asm) -> None:
     asm.b("_v0_g")
 
     asm.label("_v0_done")
+    # Reject degenerate/zero/NaN/Inf original clustered variance V0_unscaled <= 0
+    asm.fcmp_d_zero(10)
+    asm.b_cond("gt", "_v0_pos")
+    emit_exit(asm, 7)
+    asm.label("_v0_pos")
+    asm.fmov_x_d(9, 10)
+    asm.ubfx(9, 9, 52, 11)
+    asm.cmp_imm(9, 0x7FF)
+    asm.b_cond("ne", "_v0_fin")
+    emit_exit(asm, 7)
+    asm.label("_v0_fin")
     _st_sd(asm, 10, S_V0_UNSCALED)
 
     # qc = (G / (G - 1)) * ((N - 1) / (N - K))
@@ -1127,12 +1217,13 @@ def _emit_eval_tu_general_subroutine(asm: Arm64Asm) -> None:
     asm.fsub_d(6, 6, 1)  # C0 - 2*ut
     asm.fadd_d(6, 6, 5)  # den_sq = C0 - 2*ut + tht
     asm.fcmp_d_zero(6)
-    asm.b_cond("le", "_evg_yes")
+    asm.b_cond("le", "_evg_no")  # non-positive or NaN den_sq never counts as exceedance
     asm.fmul_d(0, 0, 0)  # num^2
     _ld_sd(asm, 7, S_THRESH)
     asm.fmul_d(7, 7, 6)  # thresh * den_sq
     asm.fcmp_d(0, 7)
     asm.b_cond("gt", "_evg_yes")
+    asm.label("_evg_no")
     asm.movz(0, 0)
     asm.ret()
     asm.label("_evg_yes")
@@ -1286,7 +1377,7 @@ def _emit_stage3a_exact_gray(asm: Arm64Asm) -> None:
 def _emit_splitmix64_inline(
     asm: Arm64Asm, dst: int, idx_reg: int, seed_reg: int, c1: int, c2: int, c3: int
 ) -> None:
-    """Inline 7-instruction SplitMix64(idx_reg, seed_reg) -> dst using preloaded constants c1,c2,c3."""
+    """Inline 6-instruction SplitMix64(idx_reg, seed_reg) -> dst (plus 1 index increment in caller)."""
     asm.madd(dst, idx_reg, c1, seed_reg)  # z = seed + idx * SM_GAMMA
     asm.eor_reg_lsr(dst, dst, dst, 30)
     asm.mul(dst, dst, c2)
@@ -1438,13 +1529,11 @@ def _emit_stage3b_mc_neon(asm: Arm64Asm) -> None:
     asm.fsub_d(2, 25, 1)  # C0 - 2*ut
     asm.fadd_d(2, 2, 10)  # den_sq
     asm.fcmp_d_zero(2)
-    asm.b_cond("le", "_mcf_inc_ex")
+    asm.b_cond("le", "_mcf_next_b")  # non-positive or NaN den_sq never counts as exceedance
     asm.fmul_d(0, 0, 0)  # num^2
     asm.fmul_d(3, 26, 2)  # thresh * den_sq
     asm.fcmp_d(0, 3)
-    asm.b_cond("le", "_mcf_next_b")
-
-    asm.label("_mcf_inc_ex")
+    asm.b_cond("le", "_mcf_next_b")  # <= or NaN -> skip
     asm.add_imm(27, 27, 1)
 
     asm.label("_mcf_next_b")
@@ -1644,7 +1733,7 @@ def build_silicon_boottest(out_path: pathlib.Path) -> dict:
     asm.tbz(9, 1, "_run_mc_neon")
     _ld_s(asm, 10, S_G)
     asm.cmp_imm(10, 16)
-    asm.b_cond("gt", "_run_mc_neon")
+    asm.b_cond("hi", "_run_mc_neon")
     asm.b("_run_exact_gray")
 
     _emit_stage3a_exact_gray(asm)

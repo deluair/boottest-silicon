@@ -1,15 +1,31 @@
 """Build real primary-source binary datasets and SHA-256 manifest for boottest-silicon.
 
-Datasets:
-  1. Stata `nlsw88` (National Longitudinal Survey of Young Women, 1988 extract):
-     N = 1,855 complete cases, K = 5 (tenure, ttl_exp, union, collgrad, _cons),
-     G = 12 industry clusters -> 2^12 = 4,096 exact Rademacher enumerations.
-     Oracle verified directly against StataNow 19.5 SE + Roodman `boottest 4.5.5`.
-     Emits `data/nlsw88_union.bin` (H0: union = 0) and `data/nlsw88_tenure.bin` (H0: tenure = 0).
+Primary Sources & Cleaning Provenance:
+  1. Stata `nlsw88` (National Longitudinal Survey of Young Women, 1988 extract, U.S. BLS / StataCorp):
+     - Primary extraction (reproducible via `benchmarks/stata_boottest_oracle.do`):
+         `sysuse nlsw88, clear`
+         `keep wage tenure ttl_exp union collgrad industry`
+         `drop if missing(wage, tenure, ttl_exp, union, collgrad, industry)`
+       Deletes 391 incomplete rows from 2,246 -> N = 1,855 complete cases, G = 12 industry clusters
+       mapped in ascending order to 0..11, K = 5 regressors (tenure, ttl_exp, union, collgrad, _cons).
+     - Exact 2^12 = 4,096 Rademacher oracle verified directly against StataNow 19.5 SE + Roodman
+       `boottest 4.5.5` (24 October 2026).
+     - Emits `data/nlsw88_union.bin` (H0: union = 0) and `data/nlsw88_tenure.bin` (H0: tenure = 0).
 
   2. IMF PortWatch Daily Maritime Chokepoint Transits (2019-2026):
-     N = 80,332 observations, K = 6 (5 vessel types + _cons), G = 28 chokepoint clusters,
-     H0: n_roro = 0 (B = 9,999 default; CLI-overridable to B = 99,999 and WCU/WCR).
+     - Primary source: International Monetary Fund & University of Oxford Environmental Change
+       Institute, IMF PortWatch Daily Chokepoints Transit Calls & Trade Volume
+       (`https://portwatch.imf.org/`, retrieved 2026-12-23 via companion `reghdfe-silicon` binary
+       `portwatch_hdfe_80k.bin`, SHA-256 `b3fdf146e6d5ae453bd310e4786c62f9528c663f60b8466727be3732141c2654`).
+     - Variables: y = daily transit capacity (Mt, capacity / 1e6); X = 5 vessel class counts
+       (n_container, n_dry_bulk, n_general_cargo, n_roro, n_tanker) + _cons (K = 6);
+       cl = 0-indexed maritime chokepoint ID (G = 28 chokepoints across 2,869 daily dates,
+       N = 80,332 complete observations).
+     - Test: H0: n_roro = 0 (test_col = 3, B = 9,999 default; CLI-overridable to B = 99,999 and WCU/WCR).
+
+Note: Re-running this builder requires the exported `NLSW88_DTA` (produced from `sysuse nlsw88`)
+and `PORTWATCH_HDFE_BIN` (derived IMF PortWatch binary from `reghdfe-silicon`). Pre-built binaries
+committed in `data/` are pinned by SHA-256 receipts in `data/manifest.json`.
 
 Binary format (`C2SWCB01`, 64-byte header + column-major FP64 y, X + uint32 cl):
   <8Q: magic, N, K, G, test_col, flags, B, seed
@@ -97,6 +113,12 @@ STATA_ORACLE = {
         "t_orig": 1.5159189211384452,
         "p_stata_mc_9999": 0.17411741174117412,
         "p_stata_mc_99999": 0.17794177941779418,
+        "p_stata_mc_99999_seeds": {
+            "12345": 0.17794177941779418,
+            "23456": 0.17296172961729617,
+            "34567": 0.17231172311723117,
+        },
+        "oracle_script": "benchmarks/stata_boottest_oracle.do",
     },
 }
 
@@ -200,7 +222,7 @@ def python_mc_oracle(
     num = T @ c  # (B,)
     HT = T @ H  # (B, K)
     den_sq = C0 - 2.0 * np.sum(U * T, axis=1) + np.sum(T * HT, axis=1)
-    exceed = int(np.sum((den_sq <= 0.0) | ((num * num) > (thresh * den_sq))))
+    exceed = int(np.sum(np.isfinite(den_sq) & (den_sq > 0.0) & ((num * num) > (thresh * den_sq))))
     return {
         "beta_test": float(beta[test_col]),
         "se_crv1": se_crv1,

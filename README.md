@@ -2,12 +2,12 @@
 
 # boottest-silicon
 
-**Roodman-Nielsen-MacKinnon-Webb (2019) Wild Cluster Bootstrap (`boottest`) in Pure Raw ARM64 + 128-bit NEON Machine Code — Zero Compiler, Zero `libc`, Zero `libm`, `16.25 KiB`**
+**Roodman-Nielsen-MacKinnon-Webb (2019) Wild Cluster Bootstrap (`boottest`) in Pure Raw ARM64 + 128-bit NEON Machine Code — Zero Compiler, Zero `libc` Calls, Zero `libm` Calls, `16.25 KiB`**
 
 [![Architecture](https://img.shields.io/badge/ISA-Apple%20Silicon%20ARM64%20%2B%20NEON-0F6B5E?style=flat-square)](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
-[![Binary Size](https://img.shields.io/badge/Executable-16.25%20KiB%20(1%2C540%20instrs)-C78B2B?style=flat-square)](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
-[![Stata Parity](https://img.shields.io/badge/StataNow%20boottest%204.5.5-Exact%2017--Digit%20Parity-1E2924?style=flat-square)](#3-17-digit-verification-against-live-statanow-195-se-boottest-455)
-[![Speedup](https://img.shields.io/badge/vs.%20StataNow%20SE-55%C3%97%E2%80%93186%C3%97%20Faster-B84A39?style=flat-square)](#1-headline-benchmarks-same-machine-apple-m4--apple-m5)
+[![Binary Size](https://img.shields.io/badge/Executable-16.25%20KiB%20(1%2C648%20instrs)-C78B2B?style=flat-square)](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
+[![Stata Parity](https://img.shields.io/badge/StataNow%20boottest%204.5.5-0.00e%2B00%20Exact%20p--Value-1E2924?style=flat-square)](#3-numerical-verification-against-live-statanow-195-se-boottest-455)
+[![Speedup](https://img.shields.io/badge/vs.%20StataNow%20SE-59%C3%97%E2%80%93195%C3%97%20E2E-B84A39?style=flat-square)](#1-headline-benchmarks-same-machine-apple-m4--apple-m5)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4C6A78?style=flat-square)](LICENSE)
 
 ![boottest-silicon](assets/header.jpg)
@@ -16,20 +16,20 @@
 
 **What happens when you compile the Roodman-Nielsen-MacKinnon-Webb (2019) Wild Cluster Bootstrap (`boottest`) directly from linear algebra to raw 32-bit Apple Silicon ARM64 + 128-bit NEON machine code?**
 
-No Stata (`2,594 MiB`). No `clang`, `as`, `ld`, `codesign`, `libc`, or `libm`. Just **one `16,637-byte` (`16.25 KiB`) standalone Apple Silicon Mach-O executable** (`1,540` raw 32-bit AArch64 words, `159` NEON vector opcodes, signed inline with raw SHA-256 `LC_CODE_SIGNATURE` bytes, zero undefined symbols in `nm -u`, zero `mov x*, sp`, direct XNU `svc #0x80` syscalls) that:
+No Stata (`2,594 MiB`). No `clang`, `as`, `ld`, or `codesign`. Just **one `16,637-byte` (`16.25 KiB`) standalone Apple Silicon Mach-O executable** (`1,648` raw 32-bit AArch64 words: `96` NEON vector ALU/SIMD opcodes + `63` 128-bit `q`-register loads/stores = `159` combined NEON/Q-register instructions; signed inline with raw SHA-256 `LC_CODE_SIGNATURE` bytes; minimal macOS `dyld`/`libSystem.B.dylib` load command required by XNU with **zero imported symbols** in `nm -u`; zero `mov x*, sp`; direct XNU `svc #0x80` syscalls) that:
 
-- **Matches live `StataNow 19.5 SE` + David Roodman's `boottest 4.5.5` (24 Oct 2026) with `0.00e+00` exact p-value error** on Stata's published `nlsw88` industry-clustered benchmark (`G = 12` clusters -> `2^12 = 4,096` exact Gray-code Rademacher enumerations) across all four WCR & WCU tests (`178/4096`, `146/4096`, `246/4096`, `16/4096`), and `< 1.5e-14` error on 17-digit `beta`, `SE_CRV1`, and `t_orig`.
-- **Runs `186×` faster end-to-end (`4,777×` compute-only)** than live `StataNow 19.5 SE` `boottest 4.5.5` on `nlsw88` (`0.058 ms` compute / `1.69 ms` end-to-end vs. `278.0 ms` / `314.69 ms` on the exact same Apple M4) with **`25.3×` less RAM** (`1.42 MiB` vs. `35.94 MiB`).
-- **Beats matched single-core `clang -O3 -mcpu=native` by `2.20×–2.23×` compute (`1.90×–2.03×` end-to-end)** on `80,332` real **IMF PortWatch** daily maritime transits (`G = 28` chokepoints, `B = 99,999` Rademacher draws: **`6.03 ms`** vs. `13.28 ms` on Apple M5; **`5.95 ms`** vs. `13.28 ms` on Apple M4) via branchless zero-multiply 128-bit NEON sign-flipping (`lsl #63` + `dup.2d` + `eor.16b` + `fadd.2d`) over register-resident cluster sufficient statistics.
+- **Matches live `StataNow 19.5 SE` + David Roodman's `boottest 4.5.5` (24 Oct 2026) with `0.00e+00` exact p-value error** on Stata's published `nlsw88` industry-clustered benchmark (`G = 12` clusters -> `2^12 = 4,096` exact Gray-code Rademacher enumerations) across all four WCR & WCU tests (`178/4096`, `146/4096`, `246/4096`, `16/4096`), with OLS/CRV1 agreement `<= 1.20e-14` on `nlsw88` and `3.42e-13` (`beta`) / `1.01e-11` (`t_orig`) on `PortWatch 80k`.
+- **Runs `58.7×–195×` faster end-to-end than cold-batch `StataNow 19.5 SE` `boottest 4.5.5`** on the exact same Apple M4 (`1.61 ms` vs. `314.69 ms` on `nlsw88`; `7.55 ms` vs. `443.55 ms` on `PortWatch 80k, B = 99,999`) with **`7.8×–25.0×` less RAM**, and **`10.6×–12.6×` faster compute-only** against an already-warm interactive Stata session (`2.83 ms` vs. `30.0 ms` at `B = 9,999`; `5.81 ms` vs. `73.0 ms` at `B = 99,999` after Mata initialization).
+- **Matches an equally specialized `K <= 6` single-core `clang -O3 -mcpu=native` baseline to within `0.8%–2.0%` at `B = 99,999`** (`5.81 ms` vs. `5.70 ms` on Apple M4; `7.11 ms` vs. `7.05 ms` on Apple M5, interleaved with identical timer boundaries) while beating generic runtime-`K` `clang -O3 -mcpu=native` by **`2.20×–2.29×`** compute (`12.79 ms` M4 / `16.26 ms` M5). On `B = 9,999`, specialized `K <= 6` C wins by `21%–23%` due to lower Stage 1/2 fixed cost, even though raw ARM64's branchless `eor.16b` sign-flipping loop has `~15%` lower marginal cost per draw (`33.2` vs. `39.2 ns/draw` on M4; `39.2` vs. `46.9 ns/draw` on M5).
 
 ```stata
-* Exact StataNow 19.5 SE command (314.7 ms batch on Apple M4, 35.9 MiB RAM):
+* Exact StataNow 19.5 SE command (314.7 ms cold batch on Apple M4, 35.9 MiB RAM):
 regress wage tenure ttl_exp union collgrad, vce(cluster industry)
 boottest union, reps(9999) nograph noci
 ```
 
 ```bash
-# Exact 16.25 KiB raw ARM64+NEON equivalent (0.058 ms compute / 1.69 ms e2e on the same M4):
+# Exact 16.25 KiB raw ARM64+NEON equivalent (0.057 ms compute / 1.61 ms e2e on the same M4):
 ./build/silicon_boottest data/nlsw88_union.bin
 ```
 
@@ -38,8 +38,8 @@ boottest union, reps(9999) nograph noci
 ## Contents
 
 1. [Headline Benchmarks: Same-Machine Apple M4 & Apple M5](#1-headline-benchmarks-same-machine-apple-m4--apple-m5)
-2. [Algorithmic Architecture: O(NK + GK²) Collapse + Gray-Code + Branchless NEON](#2-algorithmic-architecture-onk--gk-collapse--gray-code--branchless-neon)
-3. [17-Digit Verification Against Live StataNow 19.5 SE (`boottest 4.5.5`)](#3-17-digit-verification-against-live-statanow-195-se-boottest-455)
+2. [Algorithmic Architecture: O(NK² + GK²) Collapse + Gray-Code + Branchless NEON](#2-algorithmic-architecture-onk--gk-collapse--gray-code--branchless-neon)
+3. [Numerical Verification Against Live StataNow 19.5 SE (`boottest 4.5.5`)](#3-numerical-verification-against-live-statanow-195-se-boottest-455)
 4. [Real Economic Applications (`nlsw88` & IMF PortWatch 80k)](#4-real-economic-applications-nlsw88--imf-portwatch-80k)
 5. [Inside the `16,637-Byte` Binary: Raw Hex, Mach-O & Live Disassembly](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
 6. [Scope, Limitations & Where We Lose](#6-scope-limitations--where-we-lose)
@@ -51,35 +51,40 @@ boottest union, reps(9999) nograph noci
 
 ![boottest-silicon Benchmarks](assets/benchmark_boottest.png)
 
+**Measurement discipline:** All binary trials are strictly **interleaved** (rotating engine order each round, `15` trials after `3` warmups) with **identical compute-timer boundaries** in ARM64 (`CNTVCT_EL0`) and C (`CLOCK_MONOTONIC_RAW`): timers start strictly **after** `mmap`, header/bounds/cluster-ID validation, and workspace allocation, and stop strictly **before** stdout printing. Both **Specialized `K <= 6` C `-O3`** (`-DSPECIALIZE_K6`, register-resident accumulators + padded interleaved `SW` table matching ARM64) and **Generic runtime-`K` C `-O3`** are reported separately so compiler-vs-specialization effects are completely transparent.
+
 ### Panel A: Same-Machine Apple M4 Head-to-Head vs. Live `StataNow 19.5 SE` (`boottest 4.5.5`)
 
-Measured on the exact same Apple M4 (`benchmarks/results_stata_m4.json`, 15 trials after 3 warmups for binaries; 5 trials after 1 warmup for Stata batch; Peak RSS via `/usr/bin/time -l`). Both **Compute-Only** (internal timer excluding file load / process launch) and **End-to-End** subprocess wall-clock medians are reported separately:
+Measured on the exact same Apple M4 (`benchmarks/results_stata_m4.json`; `15` interleaved binary trials; `5` cold batch & `5` warm-session Stata trials via `benchmarks/stata_boottest_oracle.do`; Peak RSS via `/usr/bin/time -l`):
 
-| Workload (Exact Same Apple M4) | Raw ARM64+NEON (`16.25 KiB`, 1-core) | Matched C `-O3` (`33.3 KiB`, 1-core) | Matched C `-O3` (`33.9 KiB`, multi-core) | Live `StataNow 19.5 SE` `boottest 4.5.5` | Speedup vs. Stata (E2E / Compute) |
-|---|---:|---:|---:|---:|---:|
-| **A. Stata `nlsw88` Exact Enumeration**<br>`N = 1,855` · `K = 5` · `G = 12` · `2^12 = 4,096` WCR | **0.058 ms** comp<br>**1.69 ms** e2e<br>*(1.42 MiB)* | 0.062 ms comp<br>2.02 ms e2e<br>*(1.42 MiB)* | 0.057 ms comp<br>2.10 ms e2e<br>*(1.42 MiB)* | 278.0 ms comp<br>314.69 ms e2e<br>*(35.94 MiB)* | **186×** e2e<br>**4,777×** comp |
-| **B. IMF PortWatch 80k (`B = 9,999`)**<br>`N = 80,332` · `K = 6` · `G = 28` · WCR | **2.90 ms** comp<br>**5.00 ms** e2e<br>*(7.75 MiB)* | 2.87 ms comp<br>4.76 ms e2e<br>*(5.94 MiB)* | **2.06 ms** comp<br>**3.70 ms** e2e<br>*(6.11 MiB)* | 367.0 ms comp<br>399.78 ms e2e<br>*(60.39 MiB)* | **80.0×** e2e<br>**126×** comp |
-| **C. IMF PortWatch 80k (`B = 99,999`)**<br>`N = 80,332` · `K = 6` · `G = 28` · WCR | **5.95 ms** comp<br>**8.00 ms** e2e<br>*(7.75 MiB)* | 13.28 ms comp<br>16.23 ms e2e<br>*(5.94 MiB)* | **3.80 ms** comp<br>**5.69 ms** e2e<br>*(6.11 MiB)* | 409.0 ms comp<br>443.55 ms e2e<br>*(141.05 MiB)* | **55.5×** e2e<br>**68.7×** comp |
+| Workload (Exact Same Apple M4) | Raw ARM64+NEON (`16.25 KiB`, 1-core) | Specialized `K<=6` C `-O3` (`33.5 KiB`, 1-core) | Generic C `-O3` (`33.5 KiB`, 1-core) | Specialized C `-O3` MT (`33.7 KiB`) | Live `StataNow 19.5 SE` `boottest 4.5.5` | Speedup vs. Stata (E2E / Warm Comp) |
+|---|---:|---:|---:|---:|---:|---:|
+| **A. Stata `nlsw88` Exact Enumeration**<br>`N = 1,855` · `K = 5` · `G = 12` · `2^12 = 4,096` WCR | 0.0573 ms comp<br>**1.61 ms** e2e<br>*(1.44 MiB)* | 0.0588 ms comp<br>1.68 ms e2e<br>*(1.42 MiB)* | 0.0589 ms comp<br>1.67 ms e2e<br>*(1.41 MiB)* | **0.0557 ms** comp*<br>1.68 ms e2e<br>*(1.42 MiB)* | 278.0 ms batch†<br>314.69 ms e2e<br>*(35.94 MiB)* | **195×** e2e<br>*(4,852× vs. batch†)* |
+| **B. IMF PortWatch 80k (`B = 9,999`)**<br>`N = 80,332` · `K = 6` · `G = 28` · WCR | 2.83 ms comp<br>4.50 ms e2e<br>*(7.77 MiB)* | 2.17 ms comp<br>3.80 ms e2e<br>*(5.95 MiB)* | 2.91 ms comp<br>4.56 ms e2e<br>*(5.92 MiB)* | **1.95 ms** comp<br>**3.63 ms** e2e<br>*(6.14 MiB)* | 30.0 ms warm<br>367.0 ms batch†<br>399.78 ms e2e *(60.39 MiB)* | **88.8×** e2e<br>**10.6×** warm comp |
+| **C. IMF PortWatch 80k (`B = 99,999`)**<br>`N = 80,332` · `K = 6` · `G = 28` · WCR | 5.81 ms comp<br>7.55 ms e2e<br>*(7.77 MiB)* | 5.70 ms comp<br>7.43 ms e2e<br>*(5.95 MiB)* | 12.79 ms comp<br>14.54 ms e2e<br>*(5.92 MiB)* | **2.64 ms** comp<br>**4.37 ms** e2e<br>*(6.13 MiB)* | 73.0 ms warm<br>409.0 ms batch†<br>443.55 ms e2e *(141.05 MiB)* | **58.7×** e2e<br>**12.6×** warm comp |
 
-> **Warm-session Stata note:** In a fresh Stata batch process, Stata's `timer` (`278–409 ms`) includes `regress` plus Mata initialization of `boottest`. Inside an already-warm interactive Stata session after Mata is loaded, `boottest x3, reps(99999) nograph noci` measured **`91.0 ms`** compute-only—against which our single-core `5.95 ms` raw ARM64 binary is still **`15.3×` faster** (and **`11.4×` faster** even including cold OS process startup and `mmap`).
+\* Exact Gray-code enumeration runs serially in `c_boottest_mt`.
+† Cold Stata batch `timer` (`278–409 ms`) includes `regress` plus Mata initialization of `boottest`. Warm-session `boottest`-only medians (`30.0 ms` for `B = 9,999`, trials `[33, 30, 30, 30, 32]`; `73.0 ms` for `B = 99,999`, trials `[73, 75, 73, 72, 71]`) were measured inside a warm Stata session after Mata initialization via `benchmarks/stata_boottest_oracle.do` and recorded in `benchmarks/results_stata_m4.json`.
 
-### Panel B: Apple M5 4-Way Comparison (`Raw ARM64+NEON` vs. `C -O3 1-Core` vs. `C -O3 MT` vs. `Python NumPy`)
+### Panel B: Apple M5 Interleaved 5-Way Comparison
 
-Measured on Apple M5 (`24 GB`, `benchmarks/results_apple_m5.json`; Python uses direct `.venv/bin/python` with zero `uv` wrapper overhead):
+Measured on Apple M5 (`24 GB`, `benchmarks/results_apple_m5.json`, 15 interleaved trials after 3 warmups; binary sizes `16.25 KiB` ARM64, `33.5 KiB` `c_boottest`, `33.5 KiB` `c_boottest_generic`, `33.7 KiB` `c_boottest_mt`; Python uses direct `.venv/bin/python` with zero `uv` wrapper overhead):
 
-| Workload (Apple M5) | Raw ARM64+NEON (`16.25 KiB`, 1-core) | Matched C `-O3` (1-core) | Matched C `-O3` (multi-core) | Python NumPy (vectorized) | ARM64 vs. 1-core C `-O3` |
-|---|---:|---:|---:|---:|---:|
-| **A. `nlsw88` Exact `4,096` Gray-code** | **0.067 ms** comp / 2.57 ms e2e *(1.50 MiB)* | 0.074 ms comp / 2.11 ms e2e *(1.47 MiB)* | 0.068 ms comp / 2.25 ms e2e *(1.48 MiB)* | 0.384 ms comp / 51.74 ms e2e *(29.73 MiB)* | **1.10×** comp / 0.82× e2e |
-| **B. PortWatch 80k (`B = 9,999`)** | **3.57 ms** comp / 6.99 ms e2e *(7.83 MiB)* | 4.84 ms comp / 8.34 ms e2e *(5.98 MiB)* | **2.65 ms** comp / **5.32 ms** e2e *(6.22 MiB)* | 10.16 ms comp / 72.10 ms e2e *(44.25 MiB)* | **1.36×** comp / **1.19×** e2e |
-| **C. PortWatch 80k (`B = 99,999`)** | **6.03 ms** comp / 8.30 ms e2e *(7.83 MiB)* | 13.28 ms comp / 15.74 ms e2e *(5.98 MiB)* | **4.38 ms** comp / **6.55 ms** e2e *(6.17 MiB)* | 14.81 ms comp / 60.43 ms e2e *(44.48 MiB)* | **2.20×** comp / **1.90×** e2e |
+| Workload (Apple M5, interleaved) | Raw ARM64+NEON (`16.25 KiB`, 1-core) | Specialized `K<=6` C `-O3` (1-core) | Generic C `-O3` (1-core) | Specialized C `-O3` MT | Python NumPy (vectorized) | ARM64 vs. Specialized / Generic 1-core C |
+|---|---:|---:|---:|---:|---:|---:|
+| **A. `nlsw88` Exact `4,096` Gray** | 0.0688 ms comp<br>2.51 ms e2e *(1.48 MiB)* | 0.0745 ms comp<br>2.45 ms e2e *(1.48 MiB)* | 0.0773 ms comp<br>2.46 ms e2e *(1.47 MiB)* | **0.0680 ms** comp*<br>**2.32 ms** e2e *(1.48 MiB)* | 0.3888 ms comp<br>49.74 ms e2e *(29.19 MiB)* | **1.08×** vs. K<=6 C<br>**1.12×** vs. generic C |
+| **B. PortWatch 80k (`B = 9,999`)** | 3.58 ms comp<br>6.37 ms e2e *(7.81 MiB)* | 2.84 ms comp<br>5.41 ms e2e *(6.02 MiB)* | 3.75 ms comp<br>6.25 ms e2e *(5.98 MiB)* | **2.55 ms** comp<br>**5.00 ms** e2e *(6.20 MiB)* | 10.77 ms comp<br>64.15 ms e2e *(44.42 MiB)* | 0.79× vs. K<=6 C<br>**1.05×** vs. generic C |
+| **C. PortWatch 80k (`B = 99,999`)** | 7.11 ms comp<br>10.15 ms e2e *(7.81 MiB)* | 7.05 ms comp<br>9.86 ms e2e *(6.02 MiB)* | 16.26 ms comp<br>18.91 ms e2e *(5.98 MiB)* | **3.35 ms** comp<br>**5.92 ms** e2e *(6.20 MiB)* | 18.39 ms comp<br>73.51 ms e2e *(44.47 MiB)* | **0.99×** (tie) vs. K<=6 C<br>**2.29×** vs. generic C |
+
+**Why the `2.2×` generic-C gap vanishes under equal specialization:** Taking the marginal Monte Carlo cost per draw (`Δcompute / 90,000` from `B = 9,999` to `99,999`), generic runtime-`K` C spends `109.8 ns/draw` (M4) / `139.0 ns/draw` (M5) reloading memory accumulators across runtime-bounded loops. Giving C the same `K <= 6` register-accumulator specialization cuts C to `39.2 ns/draw` (M4) / `46.9 ns/draw` (M5), while raw ARM64's branchless `eor.16b` sign-flipping loop runs at `33.2 ns/draw` (M4) / `39.2 ns/draw` (M5)—about `15%` faster per draw, which offsets ARM64's higher Stage 1/2 fixed cost right around `B = 99,999`.
 
 ---
 
-## 2. Algorithmic Architecture: O(NK + GK²) Collapse + Gray-Code + Branchless NEON
+## 2. Algorithmic Architecture: O(NK² + GK²) Collapse + Gray-Code + Branchless NEON
 
 ```mermaid
 flowchart LR
-    A["C2SWCB01 Binary<br/>(y, X, cl)"] -->|"XNU svc #0x80<br/>open + mmap"| B["Stage 1: 4-Wide NEON<br/>X'X, X'y & Gauss-Jordan<br/>OLS + CRV1 SE + t_orig"]
+    A["C2SWCB01 Binary<br/>(y, X, cl)"] -->|"XNU svc #0x80<br/>open + lseek + mmap"| B["Stage 1: 4-Wide NEON<br/>O(NK^2) X'X, X'y & Gauss-Jordan<br/>OLS + CRV1 SE + t_orig"]
     B --> C["Stage 2: O(NK + GK^2)<br/>Cluster Collapse<br/>S_g, W_g, C0, H = P'P"]
     C -->|"G <= 16 (Exact)"| D["Stage 3A: Gray-Code<br/>2^(G-1) Symmetric Pairs<br/>RBIT+CLZ + 64-Step Refresh"]
     C -->|"Monte Carlo (B draws)"| E["Stage 3B: SplitMix64 +<br/>Branchless NEON Sign-Flip<br/>lsl #63 + dup.2d + eor.16b"]
@@ -87,28 +92,28 @@ flowchart LR
     E --> F
 ```
 
-Naive wild cluster bootstrap costs $O(B N K)$ per test because it regenerates observation-level residuals $e^*_i = v_{g(i)} e_{0,i}$ on every draw. Following Roodman, Nielsen, MacKinnon, and Webb (2019), we collapse all observation-level work to $G$ cluster sufficient statistics once—and exploit two exact algebraic reductions:
+Naive wild cluster bootstrap costs $O(B N K)$ per test because it regenerates observation-level residuals $e^*_i = v_{g(i)} e_{0,i}$ on every draw. Following Roodman, Nielsen, MacKinnon, and Webb (2019), we pay $O(N K^2 + G K^2)$ total one-time preprocessing ($O(N K^2)$ for the $K \times K$ Gram matrix $X^\top X$ and $O(N K + G K^2)$ for the cluster collapse), then run every bootstrap draw in $O(G K + K^2)$ independent of $N$:
 
 1. **$O(N K + G K^2)$ Cluster-Projection Collapse:** Let $c = [(X^\top X)^{-1}]_{:, j_0} \in \mathbb{R}^K$ and let $e_0$ be either the closed-form restricted-null residuals $y - X\hat\beta_r$ (**WCR**) or unrestricted residuals $e_u$ (**WCU**). Define per-cluster score $s_g = \sum_{i \in g} X_i e_{0,i}$, scalar projection $a_g = c^\top s_g$, and cluster leverage row:
    $$P_g = c^\top (X_g^\top X_g) (X^\top X)^{-1} = \Big(\sum_{i \in g} \underbrace{(c^\top X_i)}_{w_i} X_i^\top\Big) (X^\top X)^{-1}$$
-   Computing $w_i = c^\top X_i$ once via vectorized NEON AXPY drops observation work from $O(N K^2)$ to $O(N K)$ and avoids forming $G$ separate $K \times K$ matrices.
+   Computing $w_i = c^\top X_i$ once via vectorized NEON AXPY reduces observation scatter work from $O(N K^2)$ to $O(N K)$ and avoids forming $G$ separate $K \times K$ matrices.
 
 2. **Rademacher Variance Quadratic Identity ($v_g^2 \equiv 1$):** For any Rademacher vector $v \in \{-1, +1\}^G$, let $T(v) = \sum_g v_g s_g$ and $W_g = a_g P_g$, $U(v) = \sum_g v_g W_g$. Since $v_g^2 = 1$, the bootstrap CRV1 denominator collapses from an $O(G K)$ per-draw cluster loop to an $O(K^2)$ quadratic form:
    $$\sum_{g=0}^{G-1} \big(v_g a_g - P_g^\top T(v)\big)^2 = \underbrace{\sum_{g=0}^{G-1} a_g^2}_{C_0} \;-\; 2\, U(v)^\top T(v) \;+\; T(v)^\top \underbrace{\Big(\sum_{g=0}^{G-1} P_g P_g^\top\Big)}_{H} T(v)$$
-   We compare $\text{num}^2 > \text{thresh} \cdot \text{den}^2$ directly with zero divisions and zero square roots in the inner loop (using $\text{thresh} = t^2_{\text{unscaled}}(1 + 10^{-12})$ to match Roodman's strict `>` tie convention so the WCR identity draws $v = \pm \mathbf{1}_G$ are never miscounted by 1-ULP rounding).
+   We require strictly positive finite `den_sq > 0` and compare $\text{num}^2 > \text{thresh} \cdot \text{den}^2$ with zero divisions and zero square roots in the inner loop (using $\text{thresh} = t^2_{\text{unscaled}}(1 + 10^{-12})$ to match Roodman's strict `>` tie convention so WCR identity draws $v = \pm \mathbf{1}_G$ are not miscounted by 1-ULP rounding; NaN or non-positive denominators are never counted as exceedances).
 
 3. **Exact Gray-Code Enumeration (`G <= 16`) & Branchless NEON Sign-Flipping (`MC`):**
-   - Because $t^2(-v) \equiv t^2(v)$, exact enumeration sweeps $2^{G-1}$ symmetric pairs in binary-reflected Gray code (`gflip = ctz(m)` via 2-cycle `rbit` + `clz`), updating $T, U$ in $O(K)$ via `fmla.2d` and refreshing from scratch every 64 steps to guarantee zero floating-point drift.
-   - For Monte Carlo (`B = 9,999` / `99,999`), deterministic counter-based SplitMix64 generates 64 Rademacher bits in 7 instructions; `lsl x6, x8, #63` + `dup.2d v7, x6` + `eor.16b` flips IEEE-754 sign bits across 2 FP64 lanes simultaneously with zero branches and zero FP multiplies, accumulating directly into register-resident NEON vectors `v16..v21` (for $K \le 6$, with a general NEON fallback for $7 \le K \le 16$).
+   - Because $t^2(-v) \equiv t^2(v)$, exact enumeration sweeps $2^{G-1}$ symmetric pairs in binary-reflected Gray code (`gflip = ctz(m)` via 2-cycle `rbit` + `clz`), updating $T, U$ in $O(K)$ via `fmla.2d` and refreshing from scratch every 64 steps to bound floating-point accumulation drift.
+   - For Monte Carlo (`B = 9,999` / `99,999`), deterministic counter-based SplitMix64 generates 64 Rademacher bits in 6 arithmetic instructions (plus 1 index increment); `lsl x6, x8, #63` + `dup.2d v7, x6` + `eor.16b` flips IEEE-754 sign bits across 2 FP64 lanes simultaneously with zero branches and zero FP multiplies, accumulating directly into register-resident NEON vectors `v16..v21` (for $K \le 6$, with a general NEON fallback for $7 \le K \le 16$).
 
 ---
 
-## 3. 17-Digit Verification Against Live `StataNow 19.5 SE` (`boottest 4.5.5`)
+## 3. Numerical Verification Against Live `StataNow 19.5 SE` (`boottest 4.5.5`)
 
-**Parity Classification:**
-- **OLS / CRV1 (`BETA_TEST`, `SE_CRV1`, `T_ORIG`):** **Class A** (closed-form linear), verified `< 1e-10` (`< 2e-14` achieved).
-- **Exact Gray-Code Rademacher (`nlsw88`, `G = 12`, `2^12 = 4,096` draws):** **Class A / Exact Rational**, verified `0.00e+00` (`0` draws difference out of `4,096`).
-- **Monte Carlo Rademacher (`PortWatch 80k`, `B = 9,999` / `99,999`):** **Class C**, verified `0.00e+00` (`0` draws difference out of `99,999`) across `silicon_boottest`, `c_boottest`, `c_boottest_mt`, and NumPy using identical SplitMix64 draws, and statistically consistent with Stata's independent Mersenne Twister stream (`0.1741` vs. `0.1779` at `B = 99,999`, within $\pm 1.96\sqrt{p(1-p)/B} \approx 0.0024$).
+**Empirical Parity Summary (reproducible via `benchmarks/stata_boottest_oracle.do` and `pytest`):**
+- **Exact Gray-Code Rademacher (`nlsw88`, `G = 12`, `2^12 = 4,096` draws):** **Class A / Exact Rational**, `0.00e+00` p-value error (`0` draws difference out of `4,096`) across all 4 WCR/WCU tests vs. live `StataNow 19.5 SE` `boottest 4.5.5`.
+- **OLS / CRV1 (`BETA_TEST`, `SE_CRV1`, `T_ORIG`):** **Class A** (closed-form linear), `<= 1.20e-14` absolute error on `nlsw88` (`K = 5, N = 1,855`) and `3.42e-13` (`beta`), `5.87e-14` (`SE_CRV1`), `1.01e-11` (`t_orig`) on `PortWatch 80k` (`K = 6, N = 80,332`). (Note: our standalone ARM64 float printer uses iterative base-10 scaling rather than correctly-rounded Ryu/Dragonbox, which can introduce 1–2 ULPs in the 17th printed digit.)
+- **Monte Carlo Rademacher (`PortWatch 80k`, `B = 9,999` / `99,999`):** **Class C**, `0.00e+00` (`0` draws difference out of `99,999`) across `silicon_boottest`, `c_boottest` (`K <= 6`), `c_boottest_generic`, `c_boottest_mt`, and NumPy using identical SplitMix64 draws. Against Stata's independent Mersenne Twister stream at `B = 99,999`: seed `12345` gave `0.17794` vs. our `0.17407`—a gap of `0.00387`, which exceeds the two-independent-stream 95% bound of `±0.00334` (`z = 2.27`, two-sided `p = 0.023`). Running 3 independent Stata seeds via `benchmarks/stata_boottest_oracle.do` (`seed(12345) = 0.17794`, `seed(23456) = 0.17296`, `seed(34567) = 0.17231`, 3-seed mean `0.17441`) confirms seed `12345` was a normal tail draw: our `0.17407` sits `0.00033` (`z = -0.24`) from Stata's 3-seed mean.
 
 ### Panel A: Exact Enumeration on Stata `nlsw88` (`N = 1,855`, `K = 5`, `G = 12` Industry Clusters)
 
@@ -127,29 +132,29 @@ Naive wild cluster bootstrap costs $O(B N K)$ per test because it regenerates ob
 
 ### Panel B: IMF PortWatch 80k (`N = 80,332`, `K = 6`, `G = 28` Chokepoints, `H0: n_roro = 0`)
 
-| Quantity | Live `StataNow 19.5 SE` | Matched C `-O3` / NumPy (Shared RNG) | Raw ARM64 `silicon_boottest` | Abs Error (vs. Oracle) |
+| Quantity | Live `StataNow 19.5 SE` | C `-O3` (`K<=6` / Generic / MT) & NumPy (Shared RNG) | Raw ARM64 `silicon_boottest` | Abs Error (vs. Oracle) |
 |---|---:|---:|---:|---:|
 | `BETA_TEST` | `0.038193860212583447` | `3.8193860212249825e-02` | `3.8193860212240994e-02` | `3.42e-13` (vs. Stata) |
 | `SE_CRV1` | `0.025195186681818121` | `2.5195186681760056e-02` | `2.5195186681759399e-02` | `5.87e-14` (vs. Stata) |
 | `T_ORIG` | `1.5159189211384452` | `1.5159189211286972e+00` | `1.5159189211283860e+00` | `1.01e-11` (vs. Stata) |
-| `P_MC_9999` (**WCR**, `1,712 / 9,999`) | *(0.1741 indep. MT19937)* | `1.7121712171217121e-01` | `1.7121712171217120e-01` | **`0.00e+00`** (Class C) |
+| `P_MC_9999` (**WCR**, `1,712 / 9,999`) | *(0.17412 indep. MT19937)* | `1.7121712171217121e-01` | `1.7121712171217120e-01` | **`0.00e+00`** (Class C) |
 | `P_MC_9999` (**WCU**, `1,525 / 9,999`) | — | `1.5251525152515253e-01` | `1.5251525152515253e-01` | **`0.00e+00`** (Class C) |
-| `P_MC_99999` (**WCR**, `17,407 / 99,999`) | *(0.1779 indep. MT19937)* | `1.7407174071740716e-01` | `1.7407174071740717e-01` | **`0.00e+00`** (Class C) |
+| `P_MC_99999` (**WCR**, `17,407 / 99,999`) | *(3-seed mean `0.17441`; seeds `0.17794`, `0.17296`, `0.17231`)* | `1.7407174071740716e-01` | `1.7407174071740717e-01` | **`0.00e+00`** (Class C) |
 
 ---
 
 ## 4. Real Economic Applications (`nlsw88` & IMF PortWatch 80k)
 
-All datasets carry full SHA-256 receipts in `data/manifest.json`:
+All datasets carry full primary-source provenance and SHA-256 receipts in `data/manifest.json` and `scripts/build_data.py`:
 
-1. **Stata `nlsw88` (National Longitudinal Survey of Young Women, 1988, `N = 1,855`, `G = 12` industries):** The classic small-cluster benchmark from Roodman et al. (2019). With only 12 industry clusters, conventional asymptotic CRV1 $t(11)$ gives $p = 0.022$ for `tenure`, whereas exact restricted-null Rademacher enumeration (**WCR**, `246/4096`) yields **`p = 0.0601`**—reversing significance at the 5% level! Meanwhile `union` stays significant under exact WCR (`178/4096 = 0.0435`), illustrating why imposing the null (WCR vs. WCU `0.0039` on `tenure`) is essential in applied work.
-2. **IMF PortWatch Global Maritime Chokepoints (`2019–2026`, `N = 80,332`, `G = 28` chokepoints):** Regressing daily transit capacity on 5 vessel classes (`container`, `dry_bulk`, `general_cargo`, `roro`, `tanker`) clustered across 28 chokepoints (Suez, Panama, Malacca, Hormuz, Bab el-Mandeb, etc.). Asymptotic CRV1 reports `t = 1.5159` ($p = 0.141$) on Ro-Ro vessel transits (`n_roro`), while WCR wild cluster bootstrap (`B = 99,999`) widens inference to **`p = 0.1741`**.
+1. **Stata `nlsw88` (National Longitudinal Survey of Young Women, 1988 extract, `N = 1,855`, `G = 12` industries):** Extracted via `sysuse nlsw88, clear; keep wage tenure ttl_exp union collgrad industry; drop if missing(...)` (`391` incomplete rows dropped from `2,246`, reproducible via `benchmarks/stata_boottest_oracle.do`). With only 12 industry clusters, conventional asymptotic CRV1 $t(11)$ gives $p = 0.022$ for `tenure`, whereas exact restricted-null Rademacher enumeration (**WCR**, `246/4096`) yields **`p = 0.0601`**—reversing significance at the 5% level. Meanwhile `union` stays significant under exact WCR (`178/4096 = 0.0435`), illustrating why imposing the null (WCR vs. WCU `0.0039` on `tenure`) matters in applied work.
+2. **IMF PortWatch Global Maritime Chokepoints (`https://portwatch.imf.org/`, `2019–2026`, `N = 80,332`, `G = 28` chokepoints):** Packaged from the companion `reghdfe-silicon` derived binary `portwatch_hdfe_80k.bin` (retrieved `2026-12-23`, SHA-256 pinned in `data/manifest.json`). Regressing daily transit capacity (`Mt`) on 5 vessel classes (`container`, `dry_bulk`, `general_cargo`, `roro`, `tanker`) plus constant clustered across 28 chokepoints (Suez, Panama, Malacca, Hormuz, Bab el-Mandeb, etc.), asymptotic CRV1 reports `t = 1.5159` ($p = 0.141$) on Ro-Ro vessel transits (`n_roro`), while WCR wild cluster bootstrap (`B = 99,999`) widens inference to **`p = 0.1741`**.
 
 ---
 
 ## 5. Inside the `16,637-Byte` Binary: Raw Hex, Mach-O & Live Disassembly
 
-`silicon/macho.py` writes a complete macOS ARM64 Mach-O executable directly from Python stdlib: `6,160 B` (`1,540` raw 32-bit instructions, `159` NEON vector opcodes) in `__TEXT,__text`, `374 B` in `__TEXT,__const`, and a `253 B` inline SHA-256 `CS_CodeDirectory` (`v=20400`, `flags=0x20002`) in `__LINKEDIT`. `nm -u build/silicon_boottest` returns zero undefined symbols, and `codesign -vvv` verifies valid on disk.
+`silicon/macho.py` writes a complete macOS ARM64 Mach-O executable directly from Python stdlib: `6,592 B` (`1,648` raw 32-bit instructions: `96` NEON vector ALU/SIMD opcodes + `63` 128-bit `q`-register loads/stores = `159` combined NEON/Q-register instructions) in `__TEXT,__text`, `396 B` in `__TEXT,__const`, and a `253 B` inline SHA-256 `CS_CodeDirectory` (`v=20400`, `flags=0x20002`) in `__LINKEDIT`. macOS `dyld` requires minimal `LC_LOAD_DYLINKER` (`/usr/lib/dyld`) and `LC_LOAD_DYLIB` (`/usr/lib/libSystem.B.dylib`) load commands to launch a user-space Mach-O on Apple Silicon, but `nm -u build/silicon_boottest` returns **zero undefined symbols** (zero `libc`/`libm` function calls—every syscall is a direct `svc #0x80` trap), and `codesign -vvv` verifies valid on disk.
 
 ### A. Entry Point & Direct XNU Syscall (`otool -tvj build/silicon_boottest`)
 
@@ -168,40 +173,40 @@ All datasets carry full SHA-256 receipts in `data/manifest.json`:
   0000000100001038  d4001001        svc     #0x80                 ; open C2SWCB01 file directly
 ```
 
-### B. Branchless Zero-Multiply 128-Bit NEON Sign-Flipping Inner Loop (`0x100001c5c`)
+### B. Branchless Zero-Multiply 128-Bit NEON Sign-Flipping Inner Loop (`0x100001d88`)
 
 ```text
   Virtual Addr      Raw 32-bit Hex  Disassembly                   Meaning
   ─────────────────────────────────────────────────────────────────────────────────────────────
-  0000000100001c5c  d3410106        lsl     x6, x8, #63           ; bit 0 -> IEEE-754 sign bit
-  0000000100001c60  4e080cc7        dup.2d  v7, x6                ; broadcast sign mask (2x FP64)
-  0000000100001c64  d341fd08        lsr     x8, x8, #1            ; next cluster's Rademacher bit
-  0000000100001c68  acc10540        ldp     q0, q1, [x10], #0x20  ; load S_g[0..3] (L1 hit)
-  0000000100001c6c  acc10d42        ldp     q2, q3, [x10], #0x20  ; load S_g[4..5], W_g[0..1]
-  0000000100001c70  acc11544        ldp     q4, q5, [x10], #0x20  ; load W_g[2..5]
-  0000000100001c74  6e271c00        eor.16b v0, v0, v7            ; zero-FMUL sign flip (6 vectors)
-  0000000100001c78  6e271c21        eor.16b v1, v1, v7
-  0000000100001c7c  6e271c42        eor.16b v2, v2, v7
-  0000000100001c80  6e271c63        eor.16b v3, v3, v7
-  0000000100001c84  6e271c84        eor.16b v4, v4, v7
-  0000000100001c88  6e271ca5        eor.16b v5, v5, v7
-  0000000100001c8c  4e60d610        fadd.2d v16, v16, v0          ; accumulate T & U in v16..v21
-  0000000100001c90  4e61d631        fadd.2d v17, v17, v1
-  0000000100001c94  4e62d652        fadd.2d v18, v18, v2
-  0000000100001c98  4e63d673        fadd.2d v19, v19, v3
-  0000000100001c9c  4e64d694        fadd.2d v20, v20, v4
-  0000000100001ca0  4e65d6b5        fadd.2d v21, v21, v5
-  0000000100001ca4  f10004e7        subs    x7, x7, #0x1          ; loop over chunk clusters
-  0000000100001ca8  54fffda1        b.ne    0x100001c5c
+  0000000100001d88  d3410106        lsl     x6, x8, #63           ; bit 0 -> IEEE-754 sign bit
+  0000000100001d8c  4e080cc7        dup.2d  v7, x6                ; broadcast sign mask (2x FP64)
+  0000000100001d90  d341fd08        lsr     x8, x8, #1            ; next cluster's Rademacher bit
+  0000000100001d94  acc10540        ldp     q0, q1, [x10], #0x20  ; load S_g[0..3] (L1 hit)
+  0000000100001d98  acc10d42        ldp     q2, q3, [x10], #0x20  ; load S_g[4..5], W_g[0..1]
+  0000000100001d9c  acc11544        ldp     q4, q5, [x10], #0x20  ; load W_g[2..5]
+  0000000100001da0  6e271c00        eor.16b v0, v0, v7            ; zero-FMUL sign flip (6 vectors)
+  0000000100001da4  6e271c21        eor.16b v1, v1, v7
+  0000000100001da8  6e271c42        eor.16b v2, v2, v7
+  0000000100001dac  6e271c63        eor.16b v3, v3, v7
+  0000000100001db0  6e271c84        eor.16b v4, v4, v7
+  0000000100001db4  6e271ca5        eor.16b v5, v5, v7
+  0000000100001db8  4e60d610        fadd.2d v16, v16, v0          ; accumulate T & U in v16..v21
+  0000000100001dbc  4e61d631        fadd.2d v17, v17, v1
+  0000000100001dc0  4e62d652        fadd.2d v18, v18, v2
+  0000000100001dc4  4e63d673        fadd.2d v19, v19, v3
+  0000000100001dc8  4e64d694        fadd.2d v20, v20, v4
+  0000000100001dcc  4e65d6b5        fadd.2d v21, v21, v5
+  0000000100001dd0  f10004e7        subs    x7, x7, #0x1          ; loop over chunk clusters
+  0000000100001dd4  54fffda1        b.ne    0x100001d88
 ```
 
-### C. Exact Gray-Code Cluster Flip (`0x100001a7c`)
+### C. Exact Gray-Code Cluster Flip (`0x100001ba8`)
 
 ```text
-  0000000100001a7c  dac00349        rbit    x9, x26               ; reverse bits of Gray step m
-  0000000100001a80  dac01129        clz     x9, x9                ; gflip = ctz(m) in 2 cycles
-  0000000100001a84  fc697ac0        ldr     d0, [x22, x9, lsl #3] ; load sgn[gflip]
-  0000000100001a88  1e614000        fneg    d0, d0                ; flip single cluster sign
+  0000000100001ba8  dac00349        rbit    x9, x26               ; reverse bits of Gray step m
+  0000000100001bac  dac01129        clz     x9, x9                ; gflip = ctz(m) in 2 cycles
+  0000000100001bb0  fc697ac0        ldr     d0, [x22, x9, lsl #3] ; load sgn[gflip]
+  0000000100001bb4  1e614000        fneg    d0, d0                ; flip single cluster sign
 ```
 
 ---
@@ -212,12 +217,14 @@ Every claim in this repository is scoped explicitly to what has been implemented
 
 | Dimension | Supported / Measured | Not Supported / Where We Lose |
 |---|---|---|
-| **Single-core vs. multi-core C** | Beats matched single-core `clang -O3` by **`2.20×–2.23×`** at `B = 99,999` (`5.95–6.03 ms` vs. `13.28 ms`). | **Loses to multi-core `clang -O3` (`c_boottest_mt`)** on `PortWatch 80k` (`5.95 ms` vs. `3.80 ms` on M4; `6.03 ms` vs. `4.38 ms` on M5) because `silicon_boottest` is single-threaded (no `pthread_create` / raw `bsdthread_create` yet). |
-| **Memory footprint (RSS)** | Uses **`7.8×–25.3×` less RAM than StataNow SE** (`1.4–7.8 MiB` vs. `35.9–141.1 MiB`). | **Uses ~1.8 MiB more RAM than `c_boottest` on 80k rows** (`7.75 MiB` vs. `5.94 MiB`) because we materialize column-major `e_u`, `e0`, and `w_obs` buffers to keep Stage 1 NEON-vectorized and sequential. |
-| **Small-`B` overhead** | Near-tied with single-core C on `nlsw88` (`0.058 ms` vs. `0.062 ms` compute) and PortWatch `B = 9,999` (`2.90 ms` vs. `2.87 ms` on M4). | On Apple M5 `nlsw88`, end-to-end launch time is `2.57 ms` vs. `2.11 ms` for C `-O3` (pure OS `execve` / `mmap` noise dominates 67 µs compute). |
+| **Specialized `K <= 6` C `-O3` (1-core)** | Raw ARM64 (`16.25 KiB`) matches equally specialized `K <= 6` `clang -O3 -mcpu=native` within `0.8%–2.0%` at `B = 99,999` (`5.81` vs. `5.70 ms` M4; `7.11` vs. `7.05 ms` M5), and beats generic runtime-`K` C `-O3` by **`2.20×–2.29×`**. | **Specialized `K <= 6` C `-O3` beats raw ARM64** slightly at `B = 99,999` (`0.8%–2.0%`) and clearly at `B = 9,999` (`2.17` vs. `2.83 ms` M4; `2.84` vs. `3.58 ms` M5) because C's single-pass Stage 1/2 has lower fixed overhead than ARM64's column-major residual buffers. |
+| **Multi-core C `-O3` (`c_boottest_mt`)** | Single-threaded raw ARM64 ties `c_boottest_mt` on `nlsw88` exact Gray-code (where `c_boottest_mt` runs serially). | **Loses to multi-core `clang -O3` (`c_boottest_mt`)** on `PortWatch 80k` (`5.81` vs. `2.64 ms` on M4; `7.11` vs. `3.35 ms` on M5) because `silicon_boottest` is single-threaded (no `pthread_create` / `bsdthread_create`). |
+| **Memory footprint (RSS)** | Uses **`7.8×–25.0×` less RAM than StataNow SE** (`1.44–7.77 MiB` vs. `35.94–141.05 MiB`) and **`5.7×–19.7×` less than Python NumPy**. | **Uses `~1.8 MiB` more RAM than `c_boottest` on 80k rows** (`7.77–7.81 MiB` vs. `5.95–6.02 MiB`) because we materialize column-major `e_u`, `e0`, and `w_obs` buffers to keep Stage 1 NEON-vectorized and sequential. |
+| **Small-workload launch overhead** | On M4 `nlsw88`, ARM64 wins e2e (`1.61` vs. `1.68 ms`). | On M5 `nlsw88`, e2e launch time is `2.51 ms` vs. `2.45 ms` for C `-O3` (OS `execve`/`mmap` dominates 69 µs compute). |
+| **Numerical & input guards** | Validates `N > K`, `1 <= K <= 16`, `G >= 2`, `B > 0` (MC), `file_size >= expected`, `0 <= cl[i] < G`, `|pivot| >= 1e-18` (finite), `V0 > 0` (finite), finite `den_sq > 0`, and NaN/Inf-safe float printing. | Does not perform rank-revealing QR/SVD for near-collinear designs (`cond(X'X) > 10^14`); fails cleanly with exit code 6 when `|pivot| < 1e-18`. |
 | **Statistical scope** | Single linear hypothesis $H_0: \beta_{j_0} = 0$, one-way clustering, WCR & WCU, Rademacher weights (exact Gray-code for $G \le 16$; SplitMix64 MC for arbitrary $G$), $1 \le K \le 16$. | **Not yet implemented:** Webb 6-point / Mammen / normal weights, confidence-interval test inversion (root-finding loop), multi-way clustering, multi-parameter $q > 1$ Wald $F$-tests, IV/WRE (`ivreg2`), absorbed HDFE (`reghdfe`+`boottest`), equal-tailed p-values. |
 | **Statistical caveat** | Exact enumeration eliminates Monte Carlo error completely. | As Roodman et al. (2019) emphasize, very few treated clusters ($G_1 \le 3$) remain a fundamental statistical identification problem at any speed. |
-| **Platform** | Apple Silicon macOS (`arm64`) only. | Not portable to x86-64 or Linux without a separate ELF emitter. |
+| **Platform & Mach-O linkage** | Apple Silicon macOS (`arm64`) only. Zero `nm -u` symbols, direct `svc #0x80` syscalls. | Requires minimal `dyld`/`libSystem.B.dylib` Mach-O load commands for XNU launch; not portable to x86-64 or Linux without a separate ELF emitter. |
 
 ---
 
@@ -238,13 +245,21 @@ otool -tvj build/silicon_boottest | head -n 30
 nm -u build/silicon_boottest
 codesign -vvv build/silicon_boottest
 
-# 4. Run full 6-gate local verification suite (emits binary, compiles C -O3 1-core & MT,
-#    runs ruff, runs full parity + ISA + hygiene pytest suite, verifies SHA-256 manifest)
+# 4. Run full 6-gate local verification suite (emits binary, compiles specialized K<=6 C,
+#    generic C, and multi-core C, runs ruff, runs parity + safety + hygiene pytest suite,
+#    verifies SHA-256 manifest)
 bash scripts/verify.sh
+
+# 5. Re-run interleaved Apple Silicon benchmarks & regenerate benchmark figure
+PYTHONPATH=. uv run --with numpy python3 benchmarks/run_benchmarks.py
+PYTHONPATH=. uv run --with numpy,matplotlib python3 benchmarks/plot_results.py
+
+# 6. Reproduce StataNow 19.5 SE oracle & warm-session timings (requires Stata + ssc install boottest)
+# stata-se -b do benchmarks/stata_boottest_oracle.do
 ```
 
 ### References
 
 - Roodman, D., Nielsen, M. Ø., MacKinnon, J. G., & Webb, M. D. (2019). *Fast and wild: Bootstrap inference in Stata using `boottest`*. The Stata Journal, 19(1), 4–60.
 - Cameron, A. C., Gelbach, J. B., & Miller, D. L. (2008). *Bootstrap-based improvements for inference with clustered errors*. Review of Economics and Statistics, 90(3), 414–427.
-- IMF PortWatch Daily Chokepoint Transits (2019–2026), International Monetary Fund & University of Oxford.
+- IMF PortWatch Daily Chokepoint Transits (2019–2026), International Monetary Fund & University of Oxford Environmental Change Institute (`https://portwatch.imf.org/`).

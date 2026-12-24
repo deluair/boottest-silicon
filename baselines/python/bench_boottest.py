@@ -31,20 +31,31 @@ def splitmix64_vec(indices: np.ndarray, seed: int) -> np.ndarray:
 
 def run_boottest(path: pathlib.Path, b_override: int = 0, mode_arg: str = "") -> dict[str, object]:
     raw = path.read_bytes()
+    if len(raw) < 64:
+        raise ValueError(f"Truncated header in {path}")
     magic, N, K, G, test_col, flags, B, seed = struct.unpack_from("<QQQQQQQQ", raw, 0)
     if magic != MAGIC:
         raise ValueError(f"Bad magic in {path}")
+    if K == 0 or K > 16 or G < 2 or test_col >= K or N <= K:
+        raise ValueError(f"Invalid header dimensions in {path}")
     if b_override > 0:
         B = b_override
         flags &= ~2
     if mode_arg:
         ml = mode_arg.lower()
-        if ml == "wcu" or ml[0] in ("u", "0"):
+        ch = ml[2] if ml.startswith("w") and len(ml) >= 3 else ml[0]
+        if ch in ("u", "0"):
             flags &= ~1
-        elif ml == "wcr" or ml[0] in ("r", "1"):
+        elif ch in ("r", "1"):
             flags |= 1
-        elif ml[0] == "e":
+        elif ch == "e":
             flags |= 2
+    use_exact = bool(flags & 2) and G <= 16
+    if not use_exact and B == 0:
+        raise ValueError("B must be > 0 for Monte Carlo mode")
+    expected_bytes = 64 + (K + 1) * N * 8 + N * 4
+    if len(raw) < expected_bytes:
+        raise ValueError(f"Truncated payload in {path}: {len(raw)} < {expected_bytes}")
 
     off = 64
     y = np.frombuffer(raw, dtype="<f8", count=N, offset=off)
@@ -52,6 +63,8 @@ def run_boottest(path: pathlib.Path, b_override: int = 0, mode_arg: str = "") ->
     X = np.frombuffer(raw, dtype="<f8", count=N * K, offset=off).reshape(K, N).T
     off += N * K * 8
     cl = np.frombuffer(raw, dtype="<u4", count=N, offset=off)
+    if int(cl.max()) >= G:
+        raise ValueError("Cluster ID out of bounds [0, G)")
 
     t0 = time.perf_counter()
 
@@ -64,6 +77,8 @@ def run_boottest(path: pathlib.Path, b_override: int = 0, mode_arg: str = "") ->
     for j in range(K):
         S_u[:, j] = np.bincount(cl, weights=X[:, j] * e_u, minlength=G)
     v0_unscaled = float(np.sum((S_u @ c) ** 2))
+    if not np.isfinite(v0_unscaled) or v0_unscaled <= 0.0:
+        raise ValueError("Non-positive or non-finite original clustered variance")
     qc = (G / (G - 1.0)) * ((N - 1.0) / (N - K))
     se_crv1 = float(np.sqrt(qc * v0_unscaled))
     t_orig = float(beta[test_col] / se_crv1)
@@ -89,7 +104,6 @@ def run_boottest(path: pathlib.Path, b_override: int = 0, mode_arg: str = "") ->
     H = P.T @ P
     W = a[:, None] * P
 
-    use_exact = bool(flags & 2) and G <= 16
     if use_exact:
         half_draws = 1 << (G - 1)
         total_draws = 1 << G
@@ -101,7 +115,7 @@ def run_boottest(path: pathlib.Path, b_override: int = 0, mode_arg: str = "") ->
         U = V @ W
         num = T @ c
         den_sq = C0 - 2.0 * np.sum(U * T, axis=1) + np.sum(T * (T @ H), axis=1)
-        exceed = int(np.sum((den_sq <= 0.0) | ((num * num) > (thresh * den_sq)))) * 2
+        exceed = int(np.sum(np.isfinite(den_sq) & (den_sq > 0.0) & ((num * num) > (thresh * den_sq)))) * 2
     else:
         total_draws = B
         n_chunks = (G + 63) // 64
@@ -122,7 +136,7 @@ def run_boottest(path: pathlib.Path, b_override: int = 0, mode_arg: str = "") ->
             U = V @ W
             num = T @ c
             den_sq = C0 - 2.0 * np.sum(U * T, axis=1) + np.sum(T * (T @ H), axis=1)
-            exceed += int(np.sum((den_sq <= 0.0) | ((num * num) > (thresh * den_sq))))
+            exceed += int(np.sum(np.isfinite(den_sq) & (den_sq > 0.0) & ((num * num) > (thresh * den_sq))))
 
     compute_ms = (time.perf_counter() - t0) * 1000.0
     p_val = exceed / total_draws

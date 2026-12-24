@@ -1,18 +1,21 @@
 /*
- * Matched C -O3 -mcpu=native baseline for Roodman-Nielsen-MacKinnon-Webb (2019)
+ * C -O3 -mcpu=native baseline for Roodman-Nielsen-MacKinnon-Webb (2019)
  * Wild Cluster Bootstrap (`boottest`) on `C2SWCB01` binaries.
  *
- * Implements the EXACT same algorithm as silicon/kernel_boottest.py:
+ * Implements the same econometric algorithm as silicon/kernel_boottest.py:
  *   1. OLS + partial-pivot Gauss-Jordan (X'X)^-1 + CRV1 SE & t_orig
  *   2. WCR (restricted null) or WCU (unrestricted) residual formation
- *   3. O(N*K + G*K^2) cluster-sufficient-statistic collapse (S_g, W_g, C0, H)
+ *   3. O(N*K^2 + G*K^2) Gram + cluster-sufficient-statistic collapse (S_g, W_g, C0, H)
  *   4. Exact Gray-code Rademacher enumeration (2^(G-1) symmetric pairs, refresh every 64 steps)
  *      OR deterministic SplitMix64 counter-based Rademacher Monte Carlo (B draws)
  *
- * Compile single-core:
- *   clang -O3 -mcpu=native -lm baselines/c/boottest.c -o build/c_boottest
- * Compile multi-core (pthreads):
- *   clang -O3 -mcpu=native -DUSE_PTHREADS -pthread -lm baselines/c/boottest.c -o build/c_boottest_mt
+ * Build variants:
+ *   Generic 1-core (runtime K):
+ *     clang -O3 -mcpu=native -lm baselines/c/boottest.c -o build/c_boottest_generic
+ *   Specialized K<=6 1-core (apples-to-apples with ARM64 K<=6 fast path):
+ *     clang -O3 -mcpu=native -DSPECIALIZE_K6 -lm baselines/c/boottest.c -o build/c_boottest
+ *   Specialized K<=6 multi-core (pthreads):
+ *     clang -O3 -mcpu=native -DSPECIALIZE_K6 -DUSE_PTHREADS -pthread -lm baselines/c/boottest.c -o build/c_boottest_mt
  */
 
 #include <fcntl.h>
@@ -32,6 +35,7 @@
 
 #define MAGIC_U64 0x3130424357533243ULL /* "C2SWCB01" little-endian */
 #define MAX_K 16
+#define MAX_DIM (1ULL << 28)
 
 static inline uint64_t splitmix64_step(uint64_t idx, uint64_t seed) {
     uint64_t z = seed + idx * 0x9E3779B97F4A7C15ULL;
@@ -64,7 +68,7 @@ static int invert_matrix(const double *A, double *Ainv, uint64_t K) {
                 piv = r;
             }
         }
-        if (maxv < 1e-18) return -1;
+        if (maxv < 1e-18 || !isfinite(maxv)) return -1;
         if (piv != col) {
             for (uint64_t j = 0; j < 2 * K; ++j) {
                 double tmp = aug[col][j];
@@ -95,6 +99,7 @@ static int invert_matrix(const double *A, double *Ainv, uint64_t K) {
 typedef struct {
     const double *S0;
     const double *W;
+    const double *SW_pad;
     const double *c;
     const double *H;
     double C0;
@@ -107,7 +112,70 @@ typedef struct {
     uint64_t exceed;
 } mc_job_t;
 
+#ifdef SPECIALIZE_K6
+static void run_mc_range_k6(mc_job_t *job) {
+    const uint64_t G = job->G;
+    const uint64_t n_chunks = (G + 63) / 64;
+    const double *SW = job->SW_pad;
+    const double c0 = job->c[0], c1 = job->c[1], c2 = job->c[2];
+    const double c3 = job->c[3], c4 = job->c[4], c5 = job->c[5];
+    const double *H = job->H;
+    const double C0 = job->C0;
+    const double thresh = job->thresh;
+    const uint64_t seed = job->seed;
+
+    uint64_t exceed = 0;
+    for (uint64_t b = job->b_start; b < job->b_end; ++b) {
+        double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0, t4 = 0.0, t5 = 0.0;
+        double u0 = 0.0, u1 = 0.0, u2 = 0.0, u3 = 0.0, u4 = 0.0, u5 = 0.0;
+
+        for (uint64_t ch = 0; ch < n_chunks; ++ch) {
+            uint64_t bits = splitmix64_step(b * n_chunks + ch + 1, seed);
+            uint64_t g_start = ch * 64;
+            uint64_t g_end = (g_start + 64 < G) ? (g_start + 64) : G;
+            for (uint64_t g = g_start; g < g_end; ++g) {
+                double sgn = (bits & 1ULL) ? -1.0 : 1.0;
+                bits >>= 1;
+                const double *sw = SW + g * 12;
+                t0 += sgn * sw[0];
+                t1 += sgn * sw[1];
+                t2 += sgn * sw[2];
+                t3 += sgn * sw[3];
+                t4 += sgn * sw[4];
+                t5 += sgn * sw[5];
+                u0 += sgn * sw[6];
+                u1 += sgn * sw[7];
+                u2 += sgn * sw[8];
+                u3 += sgn * sw[9];
+                u4 += sgn * sw[10];
+                u5 += sgn * sw[11];
+            }
+        }
+        double num = c0 * t0 + c1 * t1 + c2 * t2 + c3 * t3 + c4 * t4 + c5 * t5;
+        double ut = u0 * t0 + u1 * t1 + u2 * t2 + u3 * t3 + u4 * t4 + u5 * t5;
+        double h0 = H[0] * t0 + H[1] * t1 + H[2] * t2 + H[3] * t3 + H[4] * t4 + H[5] * t5;
+        double h1 = H[6] * t0 + H[7] * t1 + H[8] * t2 + H[9] * t3 + H[10] * t4 + H[11] * t5;
+        double h2 = H[12] * t0 + H[13] * t1 + H[14] * t2 + H[15] * t3 + H[16] * t4 + H[17] * t5;
+        double h3 = H[18] * t0 + H[19] * t1 + H[20] * t2 + H[21] * t3 + H[22] * t4 + H[23] * t5;
+        double h4 = H[24] * t0 + H[25] * t1 + H[26] * t2 + H[27] * t3 + H[28] * t4 + H[29] * t5;
+        double h5 = H[30] * t0 + H[31] * t1 + H[32] * t2 + H[33] * t3 + H[34] * t4 + H[35] * t5;
+        double tht = t0 * h0 + t1 * h1 + t2 * h2 + t3 * h3 + t4 * h4 + t5 * h5;
+        double den_sq = C0 - 2.0 * ut + tht;
+        if (isfinite(den_sq) && den_sq > 0.0 && (num * num) > (thresh * den_sq)) {
+            exceed++;
+        }
+    }
+    job->exceed = exceed;
+}
+#endif
+
 static void run_mc_range(mc_job_t *job) {
+#ifdef SPECIALIZE_K6
+    if (job->K <= 6 && job->SW_pad != NULL) {
+        run_mc_range_k6(job);
+        return;
+    }
+#endif
     const uint64_t G = job->G;
     const uint64_t K = job->K;
     const uint64_t n_chunks = (G + 63) / 64;
@@ -157,7 +225,7 @@ static void run_mc_range(mc_job_t *job) {
             tht += T[i] * hi;
         }
         double den_sq = C0 - 2.0 * ut + tht;
-        if (den_sq <= 0.0 || (num * num) > (thresh * den_sq)) {
+        if (isfinite(den_sq) && den_sq > 0.0 && (num * num) > (thresh * den_sq)) {
             exceed++;
         }
     }
@@ -194,7 +262,7 @@ int main(int argc, char **argv) {
     uint64_t B = hdr[6];
     uint64_t seed = hdr[7];
 
-    if (K == 0 || K > MAX_K || G < 2 || test_col >= K) {
+    if (K == 0 || K > MAX_K || G < 2 || G > MAX_DIM || test_col >= K || N <= K || N > MAX_DIM) {
         close(fd);
         return 5;
     }
@@ -208,16 +276,32 @@ int main(int argc, char **argv) {
     }
     if (argc >= 4) {
         const char *m = argv[3];
-        if (strcmp(m, "wcu") == 0 || m[0] == 'u' || m[0] == 'U' || m[0] == '0') {
+        char ch = m[0];
+        if ((ch == 'w' || ch == 'W') && m[1] != '\0') {
+            ch = m[2];
+        }
+        if (ch == 'u' || ch == 'U' || ch == '0') {
             flags &= ~1ULL; /* WCU */
-        } else if (strcmp(m, "wcr") == 0 || m[0] == 'r' || m[0] == 'R' || m[0] == '1') {
+        } else if (ch == 'r' || ch == 'R' || ch == '1') {
             flags |= 1ULL; /* WCR */
-        } else if (m[0] == 'e' || m[0] == 'E') {
+        } else if (ch == 'e' || ch == 'E') {
             flags |= 2ULL; /* exact Gray-code */
         }
     }
 
+    int use_exact = ((flags & 2ULL) != 0) && (G <= 16);
+    if (!use_exact && B == 0) {
+        close(fd);
+        return 5;
+    }
+
     size_t file_size = 64 + (size_t)(K + 1) * (size_t)N * sizeof(double) + (size_t)N * sizeof(uint32_t);
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < (off_t)file_size) {
+        close(fd);
+        return 3;
+    }
+
     const unsigned char *base = (const unsigned char *)mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (base == MAP_FAILED) return 3;
@@ -226,6 +310,48 @@ int main(int argc, char **argv) {
     const double *X = y + N;
     const uint32_t *cl = (const uint32_t *)(X + K * N);
 
+    /* Validate cluster IDs 0 <= cl[i] < G before workspace allocation & compute timer */
+    for (uint64_t i = 0; i < N; ++i) {
+        if ((uint64_t)cl[i] >= G) {
+            munmap((void *)base, file_size);
+            return 7;
+        }
+    }
+
+    /* Allocate workspace BEFORE compute timer (aligned identically with silicon_boottest!) */
+    double *e_u = (double *)malloc((size_t)N * sizeof(double));
+    double *e0 = (double *)malloc((size_t)N * sizeof(double));
+    double *S_u = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *S0 = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *Q = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *P = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *W = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *a_vec = (double *)calloc((size_t)G, sizeof(double));
+    double *SW_pad = NULL;
+#ifdef SPECIALIZE_K6
+    if (K <= 6) {
+        SW_pad = (double *)calloc((size_t)(G * 12), sizeof(double));
+    }
+#endif
+    if (!e_u || !e0 || !S_u || !S0 || !Q || !P || !W || !a_vec
+#ifdef SPECIALIZE_K6
+        || (K <= 6 && !SW_pad)
+#endif
+    ) {
+        free(e_u);
+        free(e0);
+        free(S_u);
+        free(S0);
+        free(Q);
+        free(P);
+        free(W);
+        free(a_vec);
+        free(SW_pad);
+        munmap((void *)base, file_size);
+        return 6;
+    }
+
+    /* Start compute timer AFTER file mmap, input validation, and workspace allocation */
     double t0_ms = now_ms();
 
     /* Stage 1: Gram matrix X'X and X'y */
@@ -246,10 +372,23 @@ int main(int argc, char **argv) {
     }
 
     double XtX_inv[MAX_K * MAX_K];
-    if (invert_matrix(XtX, XtX_inv, K) != 0) return 6;
+    if (invert_matrix(XtX, XtX_inv, K) != 0) {
+        free(e_u);
+        free(e0);
+        free(S_u);
+        free(S0);
+        free(Q);
+        free(P);
+        free(W);
+        free(a_vec);
+        free(SW_pad);
+        munmap((void *)base, file_size);
+        return 6;
+    }
 
     double beta[MAX_K];
     double c[MAX_K];
+    memset(c, 0, sizeof(c));
     for (uint64_t a = 0; a < K; ++a) {
         double s = 0.0;
         for (uint64_t b = 0; b < K; ++b) s += XtX_inv[a * K + b] * Xty[b];
@@ -257,20 +396,24 @@ int main(int argc, char **argv) {
         c[a] = XtX_inv[a * K + test_col];
     }
 
-    /* Unrestricted residuals + CRV1 score collapse */
-    double *e_u = (double *)malloc((size_t)N * sizeof(double));
-    double *e0 = (double *)malloc((size_t)N * sizeof(double));
-    double *S_u = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *S0 = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *Q = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *P = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *W = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *a_vec = (double *)calloc((size_t)G, sizeof(double));
-
     double beta_r[MAX_K];
     int restricted = (flags & 1ULL) != 0;
     if (restricted) {
-        double ratio = beta[test_col] / XtX_inv[test_col * K + test_col];
+        double diag = XtX_inv[test_col * K + test_col];
+        if (!(diag > 0.0) || !isfinite(diag)) {
+            free(e_u);
+            free(e0);
+            free(S_u);
+            free(S0);
+            free(Q);
+            free(P);
+            free(W);
+            free(a_vec);
+            free(SW_pad);
+            munmap((void *)base, file_size);
+            return 6;
+        }
+        double ratio = beta[test_col] / diag;
         for (uint64_t j = 0; j < K; ++j) beta_r[j] = beta[j] - ratio * c[j];
     }
 
@@ -309,6 +452,19 @@ int main(int argc, char **argv) {
         for (uint64_t j = 0; j < K; ++j) sc += S_u[g * K + j] * c[j];
         v0_unscaled += sc * sc;
     }
+    if (!(v0_unscaled > 0.0) || !isfinite(v0_unscaled)) {
+        free(e_u);
+        free(e0);
+        free(S_u);
+        free(S0);
+        free(Q);
+        free(P);
+        free(W);
+        free(a_vec);
+        free(SW_pad);
+        munmap((void *)base, file_size);
+        return 7;
+    }
 
     double qc = ((double)G / (double)(G - 1)) * ((double)(N - 1) / (double)(N - K));
     double se_crv1 = sqrt(qc * v0_unscaled);
@@ -319,7 +475,9 @@ int main(int argc, char **argv) {
     /* Stage 2: Cluster-sufficient statistics P = Q * XtX_inv, a = S0 * c, C0, H = P'P, W = a * P */
     double C0 = 0.0;
     double H[MAX_K * MAX_K];
+    double H_pad[36];
     memset(H, 0, sizeof(H));
+    memset(H_pad, 0, sizeof(H_pad));
     for (uint64_t g = 0; g < G; ++g) {
         double ag = 0.0;
         for (uint64_t j = 0; j < K; ++j) ag += S0[g * K + j] * c[j];
@@ -334,6 +492,18 @@ int main(int argc, char **argv) {
             pg[j] = pj;
             wg[j] = ag * pj;
         }
+        if (SW_pad != NULL) {
+            double *swg = SW_pad + g * 12;
+            for (uint64_t j = 0; j < K; ++j) {
+                swg[j] = S0[g * K + j];
+                swg[6 + j] = wg[j];
+            }
+            for (uint64_t i = 0; i < K; ++i) {
+                for (uint64_t j = 0; j < K; ++j) {
+                    H_pad[i * 6 + j] += pg[i] * pg[j];
+                }
+            }
+        }
         for (uint64_t i = 0; i < K; ++i) {
             for (uint64_t j = 0; j < K; ++j) {
                 H[i * K + j] += pg[i] * pg[j];
@@ -341,7 +511,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    int use_exact = ((flags & 2ULL) != 0) && (G <= 16);
     uint64_t total_draws = 0;
     uint64_t exceed_cnt = 0;
 
@@ -395,12 +564,13 @@ int main(int argc, char **argv) {
                 tht += T[i] * hi;
             }
             double den_sq = C0 - 2.0 * ut + tht;
-            if (den_sq <= 0.0 || (num * num) > (thresh * den_sq)) {
+            if (isfinite(den_sq) && den_sq > 0.0 && (num * num) > (thresh * den_sq)) {
                 exceed_cnt += 2;
             }
         }
     } else {
         total_draws = B;
+        const double *H_mc = (SW_pad != NULL) ? H_pad : H;
 #ifdef USE_PTHREADS
         long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
         if (ncpu < 1) ncpu = 1;
@@ -416,8 +586,9 @@ int main(int argc, char **argv) {
             uint64_t cnt = base_chunk + (t < rem ? 1 : 0);
             jobs[t].S0 = S0;
             jobs[t].W = W;
+            jobs[t].SW_pad = SW_pad;
             jobs[t].c = c;
-            jobs[t].H = H;
+            jobs[t].H = H_mc;
             jobs[t].C0 = C0;
             jobs[t].thresh = thresh;
             jobs[t].G = G;
@@ -435,7 +606,7 @@ int main(int argc, char **argv) {
             exceed_cnt += jobs[t].exceed;
         }
 #else
-        mc_job_t job = {S0, W, c, H, C0, thresh, G, K, seed, 0, B, 0};
+        mc_job_t job = {S0, W, SW_pad, c, H_mc, C0, thresh, G, K, seed, 0, B, 0};
         run_mc_range(&job);
         exceed_cnt = job.exceed;
 #endif
@@ -473,6 +644,7 @@ int main(int argc, char **argv) {
     free(P);
     free(W);
     free(a_vec);
+    free(SW_pad);
     munmap((void *)base, file_size);
     return 0;
 }

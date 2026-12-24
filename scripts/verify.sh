@@ -14,9 +14,10 @@ echo "[2/6] Emitting build/silicon_boottest..."
 mkdir -p build
 PYTHONPATH=. python3 silicon/kernel_boottest.py
 
-echo "[3/6] Compiling build/c_boottest and build/c_boottest_mt..."
-clang -O3 -mcpu=native -lm baselines/c/boottest.c -o build/c_boottest
-clang -O3 -mcpu=native -DUSE_PTHREADS -pthread -lm baselines/c/boottest.c -o build/c_boottest_mt
+echo "[3/6] Compiling build/c_boottest (K<=6), build/c_boottest_generic, and build/c_boottest_mt..."
+clang -O3 -mcpu=native -DSPECIALIZE_K6 -lm baselines/c/boottest.c -o build/c_boottest
+clang -O3 -mcpu=native -lm baselines/c/boottest.c -o build/c_boottest_generic
+clang -O3 -mcpu=native -DSPECIALIZE_K6 -DUSE_PTHREADS -pthread -lm baselines/c/boottest.c -o build/c_boottest_mt
 
 echo "[4/6] Running ruff check..."
 uvx ruff check silicon/ baselines/python/ benchmarks/ scripts/ tests/

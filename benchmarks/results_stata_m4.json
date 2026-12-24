@@ -1,71 +1,198 @@
 {
   "machine": "Apple M4",
-  "stata_version": "StataNow 19.5 SE + boottest 4.5.5",
+  "stata_version": "StataNow 19.5 SE + boottest 4.5.5 (24 October 2026, David Roodman)",
+  "binary_trials": 15,
+  "binary_warmups": 3,
+  "binary_interleaved": true,
+  "stata_cold_trials": 5,
+  "stata_cold_warmups": 1,
+  "stata_warm_trials": 5,
+  "stata_warm_script": "benchmarks/stata_boottest_oracle.do",
+  "timer_boundary": "after_mmap_validation_and_workspace_alloc_before_stdout",
+  "binary_bytes": {
+    "silicon_boottest": 16637,
+    "c_boottest": 34288,
+    "c_boottest_generic": 34296,
+    "c_boottest_mt": 34496
+  },
+  "stata_portwatch_multiseed_b99999": {
+    "command": "regress y x0 x1 x2 x3 x4, vce(cluster port); boottest x3, reps(99999) seed(<seed>) nograph noci",
+    "seeds": {
+      "12345": 0.17794177941779418,
+      "23456": 0.17296172961729617,
+      "34567": 0.17231172311723117
+    },
+    "mean_3_seeds": 0.17440507738410717,
+    "silicon_splitmix64_b99999": 0.17407174071740716,
+    "gap_vs_seed_12345": -0.00387003870038702,
+    "pooled_95_bound_two_streams": 0.0033381,
+    "z_vs_seed_12345": -2.272,
+    "gap_vs_3seed_mean": -0.00033333666670001
+  },
+  "stata_warm_session_ms": {
+    "portwatch_80k_b9999": {
+      "trials_ms": [33.0, 30.0, 30.0, 30.0, 32.0],
+      "median_ms": 30.0,
+      "note": "boottest only inside warm Stata session after Mata initialization"
+    },
+    "portwatch_80k_b99999": {
+      "trials_ms": [73.0, 75.0, 73.0, 72.0, 71.0],
+      "median_ms": 73.0,
+      "note": "boottest only inside warm Stata session after Mata initialization"
+    }
+  },
   "workloads": {
     "nlsw88_exact_4096": {
       "silicon_arm64": {
-        "compute_median_ms": 0.0582,
-        "e2e_median_ms": 1.6929,
-        "peak_rss_mib": 1.422
+        "compute_median_ms": 0.0573,
+        "compute_min_ms": 0.051,
+        "e2e_median_ms": 1.6123,
+        "e2e_min_ms": 1.476,
+        "peak_rss_mib": 1.438,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
       },
-      "c_o3_1core": {
-        "compute_median_ms": 0.0618,
-        "e2e_median_ms": 2.0181,
-        "peak_rss_mib": 1.422
+      "c_o3_k6_1core": {
+        "compute_median_ms": 0.0588,
+        "compute_min_ms": 0.0522,
+        "e2e_median_ms": 1.679,
+        "e2e_min_ms": 1.5505,
+        "peak_rss_mib": 1.422,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
+      },
+      "c_o3_generic_1core": {
+        "compute_median_ms": 0.0589,
+        "compute_min_ms": 0.0535,
+        "e2e_median_ms": 1.6698,
+        "e2e_min_ms": 1.5165,
+        "peak_rss_mib": 1.406,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
       },
       "c_o3_mt": {
-        "compute_median_ms": 0.0574,
-        "e2e_median_ms": 2.0981,
-        "peak_rss_mib": 1.422
+        "compute_median_ms": 0.0557,
+        "compute_min_ms": 0.0509,
+        "e2e_median_ms": 1.6847,
+        "e2e_min_ms": 1.5472,
+        "peak_rss_mib": 1.422,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096,
+        "note": "Exact Gray-code branch executes serially in c_boottest_mt"
       },
       "stata_boottest": {
         "compute_median_ms": 278.0,
         "e2e_median_ms": 314.69,
-        "peak_rss_mib": 35.94
+        "peak_rss_mib": 35.94,
+        "p_value": 0.04345703125,
+        "b_draws": 4096,
+        "note": "Batch-mode timer includes regress + Mata boottest initialization"
       }
     },
     "portwatch_80k_b9999": {
       "silicon_arm64": {
-        "compute_median_ms": 2.904,
-        "e2e_median_ms": 4.9966,
-        "peak_rss_mib": 7.75
+        "compute_median_ms": 2.8263,
+        "compute_min_ms": 2.7448,
+        "e2e_median_ms": 4.5027,
+        "e2e_min_ms": 4.3056,
+        "peak_rss_mib": 7.766,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
       },
-      "c_o3_1core": {
-        "compute_median_ms": 2.8747,
-        "e2e_median_ms": 4.755,
-        "peak_rss_mib": 5.938
+      "c_o3_k6_1core": {
+        "compute_median_ms": 2.17,
+        "compute_min_ms": 2.0465,
+        "e2e_median_ms": 3.8016,
+        "e2e_min_ms": 3.6566,
+        "peak_rss_mib": 5.953,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
+      },
+      "c_o3_generic_1core": {
+        "compute_median_ms": 2.9058,
+        "compute_min_ms": 2.7407,
+        "e2e_median_ms": 4.5611,
+        "e2e_min_ms": 4.3456,
+        "peak_rss_mib": 5.922,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
       },
       "c_o3_mt": {
-        "compute_median_ms": 2.0612,
-        "e2e_median_ms": 3.6981,
-        "peak_rss_mib": 6.109
+        "compute_median_ms": 1.9534,
+        "compute_min_ms": 1.8595,
+        "e2e_median_ms": 3.6306,
+        "e2e_min_ms": 3.4228,
+        "peak_rss_mib": 6.141,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
       },
       "stata_boottest": {
         "compute_median_ms": 367.0,
+        "warm_compute_median_ms": 30.0,
         "e2e_median_ms": 399.78,
-        "peak_rss_mib": 60.39
+        "peak_rss_mib": 60.39,
+        "p_value": 0.17411741174117412,
+        "b_draws": 9999,
+        "note": "Cold batch timer (367 ms) includes regress + Mata init; warm boottest-only median is 30.0 ms"
       }
     },
     "portwatch_80k_b99999": {
       "silicon_arm64": {
-        "compute_median_ms": 5.9498,
-        "e2e_median_ms": 7.9957,
-        "peak_rss_mib": 7.75
+        "compute_median_ms": 5.8148,
+        "compute_min_ms": 5.6928,
+        "e2e_median_ms": 7.5503,
+        "e2e_min_ms": 7.248,
+        "peak_rss_mib": 7.766,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
       },
-      "c_o3_1core": {
-        "compute_median_ms": 13.2828,
-        "e2e_median_ms": 16.2255,
-        "peak_rss_mib": 5.938
+      "c_o3_k6_1core": {
+        "compute_median_ms": 5.6975,
+        "compute_min_ms": 5.5514,
+        "e2e_median_ms": 7.4292,
+        "e2e_min_ms": 7.2462,
+        "peak_rss_mib": 5.953,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
+      },
+      "c_o3_generic_1core": {
+        "compute_median_ms": 12.7884,
+        "compute_min_ms": 12.521,
+        "e2e_median_ms": 14.5406,
+        "e2e_min_ms": 14.2896,
+        "peak_rss_mib": 5.922,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
       },
       "c_o3_mt": {
-        "compute_median_ms": 3.795,
-        "e2e_median_ms": 5.6887,
-        "peak_rss_mib": 6.109
+        "compute_median_ms": 2.6397,
+        "compute_min_ms": 2.5348,
+        "e2e_median_ms": 4.3667,
+        "e2e_min_ms": 4.2062,
+        "peak_rss_mib": 6.125,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
       },
       "stata_boottest": {
         "compute_median_ms": 409.0,
+        "warm_compute_median_ms": 73.0,
         "e2e_median_ms": 443.55,
-        "peak_rss_mib": 141.05
+        "peak_rss_mib": 141.05,
+        "p_value": 0.17794177941779418,
+        "b_draws": 99999,
+        "note": "Cold batch timer (409 ms) includes regress + Mata init; warm boottest-only median is 73.0 ms"
       }
     }
   }

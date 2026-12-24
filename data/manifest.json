@@ -1,5 +1,20 @@
 {
   "format": "C2SWCB01",
+  "provenance": {
+    "nlsw88": {
+      "primary_source": "Stata built-in sysuse nlsw88 (National Longitudinal Survey of Young Women, 1988 extract, U.S. BLS / StataCorp)",
+      "cleaning_steps": "sysuse nlsw88, clear; keep wage tenure ttl_exp union collgrad industry; drop if missing(wage, tenure, ttl_exp, union, collgrad, industry) -> drops 391 of 2,246 rows leaving N=1,855 complete cases across G=12 industry clusters mapped ascending to 0..11",
+      "oracle_script": "benchmarks/stata_boottest_oracle.do",
+      "retrieved_date": "2026-12-24"
+    },
+    "portwatch_80k": {
+      "primary_source": "IMF PortWatch Daily Chokepoints Transit Calls & Trade Volume (International Monetary Fund & University of Oxford Environmental Change Institute)",
+      "url": "https://portwatch.imf.org/",
+      "coverage": "2019-2026 daily maritime transits across G=28 global chokepoints and 2,869 dates (N=80,332 complete observations)",
+      "derived_input": "Companion reghdfe-silicon binary portwatch_hdfe_80k.bin (SHA-256 b3fdf146e6d5ae453bd310e4786c62f9528c663f60b8466727be3732141c2654): y = daily transit capacity (Mt), X = [n_container, n_dry_bulk, n_general_cargo, n_roro, n_tanker, _cons], cl = 0-indexed chokepoint ID",
+      "retrieved_date": "2026-12-23"
+    }
+  },
   "sources": [
     "Stata sysuse nlsw88 (National Longitudinal Survey of Young Women, 1988 extract; N=1,855, G=12)",
     "IMF PortWatch Daily Chokepoint Transits (2019-2026; N=80,332, G=28 global maritime chokepoints)"
@@ -84,7 +99,13 @@
         "se_crv1": 0.02519518668181812,
         "t_orig": 1.5159189211384452,
         "p_stata_mc_9999": 0.17411741174117412,
-        "p_stata_mc_99999": 0.17794177941779418
+        "p_stata_mc_99999": 0.17794177941779418,
+        "p_stata_mc_99999_seeds": {
+          "12345": 0.17794177941779418,
+          "23456": 0.17296172961729617,
+          "34567": 0.17231172311723117
+        },
+        "oracle_script": "benchmarks/stata_boottest_oracle.do"
       },
       "oracle_shared_rng_mc9999_wcr": {
         "beta_test": 0.03819386021223936,
