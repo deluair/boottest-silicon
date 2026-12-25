@@ -1,1 +1,1 @@
-"""Pure raw ARM64 machine-code Stata reghdfe emitter (stdlib only, zero compiler/libc)."""
+"""Pure raw ARM64 + NEON Wild Cluster Bootstrap (boottest) emitter (stdlib only, zero compiler/libc)."""
