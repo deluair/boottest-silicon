@@ -10,11 +10,13 @@ authors = [{ name = "Md Deluair Hossen", email = "deluair@users.noreply.github.c
 dependencies = []
 
 [project.optional-dependencies]
+# Figure plotting (`benchmarks/plot_results.py`) runs ephemerally via
+# `uv run --with numpy,matplotlib python3 benchmarks/plot_results.py` so the lockfile
+# does not pull in transitive `pillow<=13.0.0` (unpatched upstream CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9).
 bench = [
     "numpy>=2.0",
     "pandas>=2.2",
     "scipy>=1.14",
-    "matplotlib>=3.9",
     "pytest>=8.3",
 ]
 
