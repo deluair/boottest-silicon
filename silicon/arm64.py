@@ -762,6 +762,10 @@ class Arm64Asm:
         """ORR Vd.16B, Vn.16B, Vm.16B (also MOV Vd.16B, Vn.16B when vn==vm)."""
         self.emit(0x4EA01C00 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
 
+    def movi_2d_zero(self, vd: int) -> None:
+        """MOVI Vd.2D, #0 (zero-latency register-renamer zero idiom on Apple Silicon)."""
+        self.emit(0x6F00E400 | _check_reg(vd))
+
     def movi_v16b(self, vd: int, imm8: int) -> None:
         """MOVI Vd.16B, #imm8 (replicate 8-bit immediate across all 16 bytes)."""
         assert 0 <= imm8 <= 255
@@ -845,6 +849,24 @@ class Arm64Asm:
     def fmla_2d(self, vd: int, vn: int, vm: int) -> None:
         """FMLA Vd.2D, Vn.2D, Vm.2D (2-wide FP64 SIMD fused multiply-accumulate)."""
         self.emit(0x4E60CC00 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def fmla_2d_lane(self, vd: int, vn: int, vm: int, lane: int) -> None:
+        """FMLA Vd.2D, Vn.2D, Vm.D[lane] (2-wide FP64 SIMD indexed FMA)."""
+        assert lane in (0, 1)
+        self.emit(0x4FC01000 | (lane << 11) | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def fmul_2d_lane(self, vd: int, vn: int, vm: int, lane: int) -> None:
+        """FMUL Vd.2D, Vn.2D, Vm.D[lane] (2-wide FP64 SIMD indexed multiply)."""
+        assert lane in (0, 1)
+        self.emit(0x4FC09000 | (lane << 11) | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def zip1_2d(self, vd: int, vn: int, vm: int) -> None:
+        """ZIP1 Vd.2D, Vn.2D, Vm.2D (interleave low FP64 lanes; equivalent to TRN1.2D)."""
+        self.emit(0x4EC03800 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
+
+    def zip2_2d(self, vd: int, vn: int, vm: int) -> None:
+        """ZIP2 Vd.2D, Vn.2D, Vm.2D (interleave high FP64 lanes; equivalent to TRN2.2D)."""
+        self.emit(0x4EC07800 | (_check_reg(vm) << 16) | (_check_reg(vn) << 5) | _check_reg(vd))
 
     def fsqrt_2d(self, vd: int, vn: int) -> None:
         """FSQRT Vd.2D, Vn.2D"""

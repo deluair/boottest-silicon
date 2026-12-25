@@ -1,0 +1,172 @@
+{
+  "machine": "Apple M5 Max",
+  "os": "macOS-27.3.1-arm64-arm-64bit-Mach-O",
+  "trials": 25,
+  "warmups": 5,
+  "interleaved": true,
+  "timer_boundary": "after_mmap_validation_and_workspace_alloc_before_stdout",
+  "binary_bytes": {
+    "silicon_boottest": 16637,
+    "c_boottest": 34328,
+    "c_boottest_generic": 34288,
+    "c_boottest_mt": 34528
+  },
+  "workloads": {
+    "nlsw88_exact_4096": {
+      "silicon_arm64": {
+        "e2e_median_ms": 2.3167,
+        "e2e_min_ms": 2.0083,
+        "compute_median_ms": 0.0344,
+        "compute_min_ms": 0.033,
+        "peak_rss_mib": 1.656,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
+      },
+      "c_o3_k6_1core": {
+        "e2e_median_ms": 2.124,
+        "e2e_min_ms": 1.883,
+        "compute_median_ms": 0.0395,
+        "compute_min_ms": 0.037,
+        "peak_rss_mib": 1.672,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
+      },
+      "c_o3_generic_1core": {
+        "e2e_median_ms": 2.0316,
+        "e2e_min_ms": 1.7967,
+        "compute_median_ms": 0.0555,
+        "compute_min_ms": 0.0516,
+        "peak_rss_mib": 1.672,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
+      },
+      "c_o3_mt": {
+        "e2e_median_ms": 2.0585,
+        "e2e_min_ms": 1.7212,
+        "compute_median_ms": 0.0439,
+        "compute_min_ms": 0.038,
+        "peak_rss_mib": 1.656,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
+      },
+      "python_numpy": {
+        "e2e_median_ms": 38.4754,
+        "e2e_min_ms": 37.8537,
+        "compute_median_ms": 0.312,
+        "compute_min_ms": 0.2922,
+        "peak_rss_mib": 29.266,
+        "p_value": 0.04345703125,
+        "exceed_count": 178,
+        "b_draws": 4096
+      }
+    },
+    "portwatch_80k_b9999": {
+      "silicon_arm64": {
+        "e2e_median_ms": 3.361,
+        "e2e_min_ms": 2.964,
+        "compute_median_ms": 0.9104,
+        "compute_min_ms": 0.845,
+        "peak_rss_mib": 6.172,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
+      },
+      "c_o3_k6_1core": {
+        "e2e_median_ms": 3.1303,
+        "e2e_min_ms": 2.9306,
+        "compute_median_ms": 0.8726,
+        "compute_min_ms": 0.8473,
+        "peak_rss_mib": 6.188,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
+      },
+      "c_o3_generic_1core": {
+        "e2e_median_ms": 4.7783,
+        "e2e_min_ms": 4.4521,
+        "compute_median_ms": 2.6289,
+        "compute_min_ms": 2.5521,
+        "peak_rss_mib": 6.188,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
+      },
+      "c_o3_mt": {
+        "e2e_median_ms": 3.2535,
+        "e2e_min_ms": 2.9398,
+        "compute_median_ms": 1.1003,
+        "compute_min_ms": 1.078,
+        "peak_rss_mib": 6.453,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
+      },
+      "python_numpy": {
+        "e2e_median_ms": 47.1073,
+        "e2e_min_ms": 45.7424,
+        "compute_median_ms": 7.5186,
+        "compute_min_ms": 7.2503,
+        "peak_rss_mib": 44.109,
+        "p_value": 0.1712171217121712,
+        "exceed_count": 1712,
+        "b_draws": 9999
+      }
+    },
+    "portwatch_80k_b99999": {
+      "silicon_arm64": {
+        "e2e_median_ms": 5.4984,
+        "e2e_min_ms": 4.924,
+        "compute_median_ms": 3.0049,
+        "compute_min_ms": 2.9373,
+        "peak_rss_mib": 6.172,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
+      },
+      "c_o3_k6_1core": {
+        "e2e_median_ms": 5.2136,
+        "e2e_min_ms": 4.8462,
+        "compute_median_ms": 2.9727,
+        "compute_min_ms": 2.9349,
+        "peak_rss_mib": 6.188,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
+      },
+      "c_o3_generic_1core": {
+        "e2e_median_ms": 13.3536,
+        "e2e_min_ms": 12.9372,
+        "compute_median_ms": 11.1218,
+        "compute_min_ms": 11.0844,
+        "peak_rss_mib": 6.203,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
+      },
+      "c_o3_mt": {
+        "e2e_median_ms": 3.3949,
+        "e2e_min_ms": 3.1064,
+        "compute_median_ms": 1.2552,
+        "compute_min_ms": 1.2406,
+        "peak_rss_mib": 6.562,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
+      },
+      "python_numpy": {
+        "e2e_median_ms": 51.5043,
+        "e2e_min_ms": 51.0677,
+        "compute_median_ms": 12.5483,
+        "compute_min_ms": 12.3596,
+        "peak_rss_mib": 44.531,
+        "p_value": 0.17407174071740716,
+        "exceed_count": 17407,
+        "b_draws": 99999
+      }
+    }
+  }
+}

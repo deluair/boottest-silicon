@@ -5,7 +5,7 @@
 **Roodman-Nielsen-MacKinnon-Webb (2019) Wild Cluster Bootstrap (`boottest`) in Pure Raw ARM64 + 128-bit NEON Machine Code — Zero Compiler, Zero `libc` Calls, Zero `libm` Calls, `16.25 KiB`**
 
 [![Architecture](https://img.shields.io/badge/ISA-Apple%20Silicon%20ARM64%20%2B%20NEON-0F6B5E?style=flat-square)](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
-[![Binary Size](https://img.shields.io/badge/Executable-16.25%20KiB%20(1%2C648%20instrs)-C78B2B?style=flat-square)](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
+[![Binary Size](https://img.shields.io/badge/Executable-16.25%20KiB%20(1%2C724%20instrs)-C78B2B?style=flat-square)](#5-inside-the-16637-byte-binary-raw-hex-mach-o--live-disassembly)
 [![Stata Parity](https://img.shields.io/badge/StataNow%20boottest%204.5.5-0.00e%2B00%20Exact%20p--Value-1E2924?style=flat-square)](#3-numerical-verification-against-live-statanow-195-se-boottest-455)
 [![Speedup](https://img.shields.io/badge/vs.%20StataNow%20SE-59%C3%97%E2%80%93195%C3%97%20E2E-B84A39?style=flat-square)](#1-headline-benchmarks-same-machine-apple-m4--apple-m5)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4C6A78?style=flat-square)](LICENSE)
@@ -16,7 +16,7 @@
 
 **What happens when you compile the Roodman-Nielsen-MacKinnon-Webb (2019) Wild Cluster Bootstrap (`boottest`) directly from linear algebra to raw 32-bit Apple Silicon ARM64 + 128-bit NEON machine code?**
 
-No Stata (`2,594 MiB`). No `clang`, `as`, `ld`, or `codesign`. Just **one `16,637-byte` (`16.25 KiB`) standalone Apple Silicon Mach-O executable** (`1,648` raw 32-bit AArch64 words: `96` NEON vector ALU/SIMD opcodes + `63` 128-bit `q`-register loads/stores = `159` combined NEON/Q-register instructions; signed inline with raw SHA-256 `LC_CODE_SIGNATURE` bytes; minimal macOS `dyld`/`libSystem.B.dylib` load command required by XNU with **zero imported symbols** in `nm -u`; zero `mov x*, sp`; direct XNU `svc #0x80` syscalls) that:
+No Stata (`2,594 MiB`). No `clang`, `as`, `ld`, or `codesign`. Just **one `16,637-byte` (`16.25 KiB`) standalone Apple Silicon Mach-O executable** (`1,724` raw 32-bit AArch64 words: `167` NEON vector ALU/SIMD opcodes + `98` 128-bit `q`-register loads/stores = `265` combined NEON/Q-register instructions; zero `eor.16b v,v,v` non-zeroing stalls; signed inline with raw SHA-256 `LC_CODE_SIGNATURE` bytes; minimal macOS `dyld`/`libSystem.B.dylib` load command required by XNU with **zero imported symbols** in `nm -u`; zero `mov x*, sp`; direct XNU `svc #0x80` syscalls) that:
 
 - **Matches live `StataNow 19.5 SE` + David Roodman's `boottest 4.5.5` (24 Oct 2026) with `0.00e+00` exact p-value error** on Stata's published `nlsw88` industry-clustered benchmark (`G = 12` clusters -> `2^12 = 4,096` exact Gray-code Rademacher enumerations) across all four WCR & WCU tests (`178/4096`, `146/4096`, `246/4096`, `16/4096`), with OLS/CRV1 agreement `<= 1.20e-14` on `nlsw88` and `3.42e-13` (`beta`) / `1.01e-11` (`t_orig`) on `PortWatch 80k`.
 - **Runs `58.7×–195×` faster end-to-end than cold-batch `StataNow 19.5 SE` `boottest 4.5.5`** on the exact same Apple M4 (`1.61 ms` vs. `314.69 ms` on `nlsw88`; `7.55 ms` vs. `443.55 ms` on `PortWatch 80k, B = 99,999`) with **`7.8×–25.0×` less RAM**, and **`10.6×–12.6×` faster compute-only** against an already-warm interactive Stata session (`2.83 ms` vs. `30.0 ms` at `B = 9,999`; `5.81 ms` vs. `73.0 ms` at `B = 99,999` after Mata initialization).
@@ -76,7 +76,28 @@ Measured on Apple M5 (`24 GB`, `benchmarks/results_apple_m5.json`, 15 interleave
 | **B. PortWatch 80k (`B = 9,999`)** | 3.58 ms comp<br>6.37 ms e2e *(7.81 MiB)* | 2.84 ms comp<br>5.41 ms e2e *(6.02 MiB)* | 3.75 ms comp<br>6.25 ms e2e *(5.98 MiB)* | **2.55 ms** comp<br>**5.00 ms** e2e *(6.20 MiB)* | 10.77 ms comp<br>64.15 ms e2e *(44.42 MiB)* | 0.79× vs. K<=6 C<br>**1.05×** vs. generic C |
 | **C. PortWatch 80k (`B = 99,999`)** | 7.11 ms comp<br>10.15 ms e2e *(7.81 MiB)* | 7.05 ms comp<br>9.86 ms e2e *(6.02 MiB)* | 16.26 ms comp<br>18.91 ms e2e *(5.98 MiB)* | **3.35 ms** comp<br>**5.92 ms** e2e *(6.20 MiB)* | 18.39 ms comp<br>73.51 ms e2e *(44.47 MiB)* | **0.99×** (tie) vs. K<=6 C<br>**2.29×** vs. generic C |
 
-**Why the `2.2×` generic-C gap vanishes under equal specialization:** Taking the marginal Monte Carlo cost per draw (`Δcompute / 90,000` from `B = 9,999` to `99,999`), generic runtime-`K` C spends `109.8 ns/draw` (M4) / `139.0 ns/draw` (M5) reloading memory accumulators across runtime-bounded loops. Giving C the same `K <= 6` register-accumulator specialization cuts C to `39.2 ns/draw` (M4) / `46.9 ns/draw` (M5), while raw ARM64's branchless `eor.16b` sign-flipping loop runs at `33.2 ns/draw` (M4) / `39.2 ns/draw` (M5)—about `15%` faster per draw, which offsets ARM64's higher Stage 1/2 fixed cost right around `B = 99,999`.
+**Why the `2.2×` generic-C gap vanishes under equal specialization:** Taking the marginal Monte Carlo cost per draw (`Δcompute / 90,000` from `B = 9,999` to `99,999`), generic runtime-`K` C spends `109.8 ns/draw` (M4) / `139.0 ns/draw` (M5) reloading memory accumulators across runtime-bounded loops. Giving C the same `K <= 6` register-accumulator specialization cuts C to `39.2 ns/draw` (M4) / `46.9 ns/draw` (M5), while raw ARM64's branchless `eor.16b` sign-flipping loop runs at `33.2 ns/draw` (M4) / `39.2 ns/draw` (M5)—about `15%` faster per draw, which offsets ARM64's higher Stage 1/2 fixed cost right around `B = 99,999`. After symmetric Dec 25, 2026 unhandicapping on Apple M5 Max (Panel C below), both sides converge to **`22.86 ns/draw`** and **`~3.00 ms` vs. `2.97 ms`** (`0.989×`).
+
+### Complete 66/66 Apple M5 Max Census Receipt (Dec 25, 2026)
+
+Audited symmetrically on **Apple M5 Max** (`macOS-27.3.1-arm64`, `benchmarks/results_apple_m5_max.json`, `25` strictly interleaved trials after `5` warmups, `clang -O3 -mcpu=native` strict IEEE-754 with **zero `-ffast-math`**):
+
+| Census Field | Value |
+|---|---|
+| **Primary Workload** | IMF PortWatch 80k WCR (`N = 80,332`, `K = 6`, `G = 28`, `B = 99,999`) |
+| **`arm64_ms`** | **`3.0049 ms`** compute median (`min 2.9373 ms`; `5.498 ms` e2e; `6.17 MiB` RSS; pre-fix M5 Max `5.2105 ms` -> `1.73×` faster) |
+| **`fair_c_ms`** | **`2.9727 ms`** compute median (`min 2.9349 ms`; `5.214 ms` e2e; `6.19 MiB` RSS; pre-fix M5 Max `5.1698 ms` -> `1.74×` faster) |
+| **`live_ratio` (`fair_c_ms / arm64_ms`)** | **`0.989×`** (`0.99×` rounded; `min` ratio `0.999×`; 31-trial 2-way head-to-head `2.8907 / 2.8833 = 1.003×`; `3.70×` vs. generic runtime-`K` C `11.1218 ms`; `2.39×` slower than multi-core NEON-C `1.2552 ms`) |
+| **`prior_ratio`** | `0.99×` (Apple M5: `7.0534 / 7.1091 = 0.992×`; pre-fix M5 Max: `5.1698 / 5.2105 = 0.992×`) |
+| **`handicap_fixed`** | **Symmetric both sides:** ARM64: replaced all 21 `eor.16b v,v,v` non-zeroing stalls with `movi.2d #0`, converted 2-branch loops (`_mcf_b`, `_mcg_b`, `_gray_loop`) to 1-branch + branchless `cset` exceedance, hoisted all 18 `H` vectors into `v5..v7, v16..v30`, upgraded `_dot_neon` to 4-acc 8-wide NEON, and fused 2-row NEON Stage 1B scatter (removing `e_u/e0/w_obs` temp buffers & cutting RSS `8.02 -> 6.17 MiB`). NEON-C (`-DSPECIALIZE_K6`): added `<arm_neon.h>` strict IEEE-754 4-acc 8-wide Gram dot, 2-row NEON Stage 1B scatter, NEON `veorq_u64` sign-flip MC loop + branchless exceedance, `restrict` qualifiers, and removed dead `e_u/e0` allocations. |
+| **`c_ffast_math_check`** | **PASS — ZERO `-ffast-math` / `-Ofast`** (`clang -O3 -mcpu=native` strict IEEE-754 verified in `scripts/verify.sh` and repo grep; `0.00e+00` diff on `BETA_TEST`, `SE_CRV1`, `P_VALUE`, `<= 2.22e-16` on `T_ORIG`, `0/99,999` draw mismatch) |
+| **`verdict`** | **STATISTICAL TIE (`0.989×`)** — both raw ARM64+NEON and matched strict-IEEE-754 NEON-C hit identical Apple M5 Max hardware throughput (`22.86 ns/draw`; `nlsw88` exact 4,096 Gray: `0.0344` vs. `0.0395 ms` = `1.15×`; `PortWatch B=9,999`: `0.9104` vs. `0.8726 ms` = `0.96×`). |
+
+| Workload (Apple M5 Max, 25 interleaved trials) | Raw ARM64+NEON (`16.25 KiB`, 1-core) | Matched NEON-C `-O3 -mcpu=native` (1-core) | Generic C `-O3` (1-core) | Matched NEON-C MT | Python NumPy | `fair_c / arm64` |
+|---|---:|---:|---:|---:|---:|---:|
+| **A. `nlsw88` Exact `4,096` Gray** | **0.0344 ms** comp *(1.66 MiB)* | 0.0395 ms comp *(1.67 MiB)* | 0.0555 ms comp | 0.0439 ms comp* | 0.3120 ms comp | **1.15×** |
+| **B. PortWatch 80k (`B = 9,999`)** | 0.9104 ms comp *(6.17 MiB)* | **0.8726 ms** comp *(6.19 MiB)* | 2.6289 ms comp | 1.1003 ms comp | 7.5186 ms comp | **0.96×** |
+| **C. PortWatch 80k (`B = 99,999`)** | 3.0049 ms comp *(6.17 MiB)* | 2.9727 ms comp *(6.19 MiB)* | 11.1218 ms comp | **1.2552 ms** comp | 12.5483 ms comp | **0.989×** (tie) |
 
 ---
 
@@ -154,7 +175,7 @@ All datasets carry full primary-source provenance and SHA-256 receipts in `data/
 
 ## 5. Inside the `16,637-Byte` Binary: Raw Hex, Mach-O & Live Disassembly
 
-`silicon/macho.py` writes a complete macOS ARM64 Mach-O executable directly from Python stdlib: `6,592 B` (`1,648` raw 32-bit instructions: `96` NEON vector ALU/SIMD opcodes + `63` 128-bit `q`-register loads/stores = `159` combined NEON/Q-register instructions) in `__TEXT,__text`, `396 B` in `__TEXT,__const`, and a `253 B` inline SHA-256 `CS_CodeDirectory` (`v=20400`, `flags=0x20002`) in `__LINKEDIT`. macOS `dyld` requires minimal `LC_LOAD_DYLINKER` (`/usr/lib/dyld`) and `LC_LOAD_DYLIB` (`/usr/lib/libSystem.B.dylib`) load commands to launch a user-space Mach-O on Apple Silicon, but `nm -u build/silicon_boottest` returns **zero undefined symbols** (zero `libc`/`libm` function calls—every syscall is a direct `svc #0x80` trap), and `codesign -vvv` verifies valid on disk.
+`silicon/macho.py` writes a complete macOS ARM64 Mach-O executable directly from Python stdlib: `6,896 B` (`1,724` raw 32-bit instructions: `167` NEON vector ALU/SIMD opcodes + `98` 128-bit `q`-register loads/stores = `265` combined NEON/Q-register instructions; zero `eor.16b v,v,v` self-zeroing stalls) in `__TEXT,__text`, `396 B` in `__TEXT,__const`, and a `253 B` inline SHA-256 `CS_CodeDirectory` (`v=20400`, `flags=0x20002`) in `__LINKEDIT`. macOS `dyld` requires minimal `LC_LOAD_DYLINKER` (`/usr/lib/dyld`) and `LC_LOAD_DYLIB` (`/usr/lib/libSystem.B.dylib`) load commands to launch a user-space Mach-O on Apple Silicon, but `nm -u build/silicon_boottest` returns **zero undefined symbols** (zero `libc`/`libm` function calls—every syscall is a direct `svc #0x80` trap), and `codesign -vvv` verifies valid on disk.
 
 ### A. Entry Point & Direct XNU Syscall (`otool -tvj build/silicon_boottest`)
 
@@ -173,40 +194,40 @@ All datasets carry full primary-source provenance and SHA-256 receipts in `data/
   0000000100001038  d4001001        svc     #0x80                 ; open C2SWCB01 file directly
 ```
 
-### B. Branchless Zero-Multiply 128-Bit NEON Sign-Flipping Inner Loop (`0x100001d88`)
+### B. Branchless Zero-Multiply 128-Bit NEON Sign-Flipping Inner Loop (`0x100001f58`)
 
 ```text
   Virtual Addr      Raw 32-bit Hex  Disassembly                   Meaning
   ─────────────────────────────────────────────────────────────────────────────────────────────
-  0000000100001d88  d3410106        lsl     x6, x8, #63           ; bit 0 -> IEEE-754 sign bit
-  0000000100001d8c  4e080cc7        dup.2d  v7, x6                ; broadcast sign mask (2x FP64)
-  0000000100001d90  d341fd08        lsr     x8, x8, #1            ; next cluster's Rademacher bit
-  0000000100001d94  acc10540        ldp     q0, q1, [x10], #0x20  ; load S_g[0..3] (L1 hit)
-  0000000100001d98  acc10d42        ldp     q2, q3, [x10], #0x20  ; load S_g[4..5], W_g[0..1]
-  0000000100001d9c  acc11544        ldp     q4, q5, [x10], #0x20  ; load W_g[2..5]
-  0000000100001da0  6e271c00        eor.16b v0, v0, v7            ; zero-FMUL sign flip (6 vectors)
-  0000000100001da4  6e271c21        eor.16b v1, v1, v7
-  0000000100001da8  6e271c42        eor.16b v2, v2, v7
-  0000000100001dac  6e271c63        eor.16b v3, v3, v7
-  0000000100001db0  6e271c84        eor.16b v4, v4, v7
-  0000000100001db4  6e271ca5        eor.16b v5, v5, v7
-  0000000100001db8  4e60d610        fadd.2d v16, v16, v0          ; accumulate T & U in v16..v21
-  0000000100001dbc  4e61d631        fadd.2d v17, v17, v1
-  0000000100001dc0  4e62d652        fadd.2d v18, v18, v2
-  0000000100001dc4  4e63d673        fadd.2d v19, v19, v3
-  0000000100001dc8  4e64d694        fadd.2d v20, v20, v4
-  0000000100001dcc  4e65d6b5        fadd.2d v21, v21, v5
-  0000000100001dd0  f10004e7        subs    x7, x7, #0x1          ; loop over chunk clusters
-  0000000100001dd4  54fffda1        b.ne    0x100001d88
+  0000000100001f58  d3410106        lsl     x6, x8, #63           ; bit 0 -> IEEE-754 sign bit
+  0000000100001f5c  4e080cce        dup.2d  v14, x6               ; broadcast sign mask (2x FP64)
+  0000000100001f60  d341fd08        lsr     x8, x8, #1            ; next cluster's Rademacher bit
+  0000000100001f64  acc17d4f        ldp     q15, q31, [x10], #0x20; load S_g[0..3] (L1 hit)
+  0000000100001f68  6e2e1def        eor.16b v15, v15, v14         ; zero-FMUL sign flip + accum
+  0000000100001f6c  4e6fd508        fadd.2d v8, v8, v15           ; T[0..1]
+  0000000100001f70  6e2e1fff        eor.16b v31, v31, v14
+  0000000100001f74  4e7fd529        fadd.2d v9, v9, v31           ; T[2..3]
+  0000000100001f78  acc17d4f        ldp     q15, q31, [x10], #0x20; load S_g[4..5], W_g[0..1]
+  0000000100001f7c  6e2e1def        eor.16b v15, v15, v14
+  0000000100001f80  4e6fd54a        fadd.2d v10, v10, v15         ; T[4..5]
+  0000000100001f84  6e2e1fff        eor.16b v31, v31, v14
+  0000000100001f88  4e7fd56b        fadd.2d v11, v11, v31         ; U[0..1]
+  0000000100001f8c  acc17d4f        ldp     q15, q31, [x10], #0x20; load W_g[2..5]
+  0000000100001f90  6e2e1def        eor.16b v15, v15, v14
+  0000000100001f94  4e6fd58c        fadd.2d v12, v12, v15         ; U[2..3]
+  0000000100001f98  6e2e1fff        eor.16b v31, v31, v14
+  0000000100001f9c  4e7fd5ad        fadd.2d v13, v13, v31         ; U[4..5] (H hoisted v5..v7,v16..v30)
+  0000000100001fa0  f10004e7        subs    x7, x7, #0x1          ; loop over chunk clusters
+  0000000100001fa4  54fffda1        b.ne    0x100001f58
 ```
 
-### C. Exact Gray-Code Cluster Flip (`0x100001ba8`)
+### C. Exact Gray-Code Cluster Flip (`0x100001d60`)
 
 ```text
-  0000000100001ba8  dac00349        rbit    x9, x26               ; reverse bits of Gray step m
-  0000000100001bac  dac01129        clz     x9, x9                ; gflip = ctz(m) in 2 cycles
-  0000000100001bb0  fc697ac0        ldr     d0, [x22, x9, lsl #3] ; load sgn[gflip]
-  0000000100001bb4  1e614000        fneg    d0, d0                ; flip single cluster sign
+  0000000100001d60  dac00349        rbit    x9, x26               ; reverse bits of Gray step m
+  0000000100001d64  dac01129        clz     x9, x9                ; gflip = ctz(m) in 2 cycles
+  0000000100001d68  fc697ac0        ldr     d0, [x22, x9, lsl #3] ; load sgn[gflip]
+  0000000100001d6c  1e614000        fneg    d0, d0                ; flip single cluster sign
 ```
 
 ---
@@ -217,9 +238,9 @@ Every claim in this repository is scoped explicitly to what has been implemented
 
 | Dimension | Supported / Measured | Not Supported / Where We Lose |
 |---|---|---|
-| **Specialized `K <= 6` C `-O3` (1-core)** | Raw ARM64 (`16.25 KiB`) matches equally specialized `K <= 6` `clang -O3 -mcpu=native` within `0.8%–2.0%` at `B = 99,999` (`5.81` vs. `5.70 ms` M4; `7.11` vs. `7.05 ms` M5), and beats generic runtime-`K` C `-O3` by **`2.20×–2.29×`**. | **Specialized `K <= 6` C `-O3` beats raw ARM64** slightly at `B = 99,999` (`0.8%–2.0%`) and clearly at `B = 9,999` (`2.17` vs. `2.83 ms` M4; `2.84` vs. `3.58 ms` M5) because C's single-pass Stage 1/2 has lower fixed overhead than ARM64's column-major residual buffers. |
-| **Multi-core C `-O3` (`c_boottest_mt`)** | Single-threaded raw ARM64 ties `c_boottest_mt` on `nlsw88` exact Gray-code (where `c_boottest_mt` runs serially). | **Loses to multi-core `clang -O3` (`c_boottest_mt`)** on `PortWatch 80k` (`5.81` vs. `2.64 ms` on M4; `7.11` vs. `3.35 ms` on M5) because `silicon_boottest` is single-threaded (no `pthread_create` / `bsdthread_create`). |
-| **Memory footprint (RSS)** | Uses **`7.8×–25.0×` less RAM than StataNow SE** (`1.44–7.77 MiB` vs. `35.94–141.05 MiB`) and **`5.7×–19.7×` less than Python NumPy**. | **Uses `~1.8 MiB` more RAM than `c_boottest` on 80k rows** (`7.77–7.81 MiB` vs. `5.95–6.02 MiB`) because we materialize column-major `e_u`, `e0`, and `w_obs` buffers to keep Stage 1 NEON-vectorized and sequential. |
+| **Matched `K <= 6` NEON-C `-O3` (1-core)** | Raw ARM64 (`16.25 KiB`) ties matched strict-IEEE-754 `<arm_neon.h>` `clang -O3 -mcpu=native` on Apple M5 Max at `B = 99,999` (`3.0049` vs. `2.9727 ms` = `0.989×`; both `22.86 ns/draw`), beats it on `nlsw88` exact Gray (`0.0344` vs. `0.0395 ms` = `1.15×`), and beats generic runtime-`K` C `-O3` by **`3.70×`** (`11.1218 ms`). | **Matched `K <= 6` NEON-C `-O3`** matches raw ARM64 at `B = 99,999` (`0.989×`) and edges it by `4%` at `B = 9,999` (`0.8726` vs. `0.9104 ms` on M5 Max) with full C portability. |
+| **Multi-core C `-O3` (`c_boottest_mt`)** | Single-threaded raw ARM64 beats `c_boottest_mt` on `nlsw88` exact Gray-code (where `c_boottest_mt` runs serially). | **Loses to multi-core `clang -O3` (`c_boottest_mt`)** on `PortWatch 80k` (`3.00` vs. `1.26 ms` on M5 Max; `5.81` vs. `2.64 ms` on M4) because `silicon_boottest` is single-threaded (no `pthread_create` / `bsdthread_create`). |
+| **Memory footprint (RSS)** | Uses **`7.8×–25.0×` less RAM than StataNow SE** (`1.44–7.77 MiB` vs. `35.94–141.05 MiB`), **`5.7×–19.7×` less than Python NumPy**, and **matches `c_boottest` RSS (`6.17` vs. `6.19 MiB`)** after fusing Stage 1B residuals + scatter. | Eliminating `e_u/e0/w_obs` temp buffers removed the earlier `1.8 MiB` RSS overhead on 80k rows; remaining RSS is dominated by the `4.6 MiB` mmap'd input binary. |
 | **Small-workload launch overhead** | On M4 `nlsw88`, ARM64 wins e2e (`1.61` vs. `1.68 ms`). | On M5 `nlsw88`, e2e launch time is `2.51 ms` vs. `2.45 ms` for C `-O3` (OS `execve`/`mmap` dominates 69 µs compute). |
 | **Numerical & input guards** | Validates `N > K`, `1 <= K <= 16`, `G >= 2`, `B > 0` (MC), `file_size >= expected`, `0 <= cl[i] < G`, `|pivot| >= 1e-18` (finite), `V0 > 0` (finite), finite `den_sq > 0`, and NaN/Inf-safe float printing. | Does not perform rank-revealing QR/SVD for near-collinear designs (`cond(X'X) > 10^14`); fails cleanly with exit code 6 when `|pivot| < 1e-18`. |
 | **Statistical scope** | Single linear hypothesis $H_0: \beta_{j_0} = 0$, one-way clustering, WCR & WCU, Rademacher weights (exact Gray-code for $G \le 16$; SplitMix64 MC for arbitrary $G$), $1 \le K \le 16$. | **Not yet implemented:** Webb 6-point / Mammen / normal weights, confidence-interval test inversion (root-finding loop), multi-way clustering, multi-parameter $q > 1$ Wald $F$-tests, IV/WRE (`ivreg2`), absorbed HDFE (`reghdfe`+`boottest`), equal-tailed p-values. |
@@ -268,12 +289,12 @@ PYTHONPATH=. uv run --with numpy,matplotlib python3 benchmarks/plot_results.py
 
 ## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
 
-> **Empirical Verdict (boottest-silicon):** **No for general production (`0.99×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Dead heat (0.99×) vs specialized K<=6 C on B=99,999 (1.08× on nlsw88, 0.79× on B=9,999); multi-core C beats 1-core ARM64 2.1×. Virtually all of the speedup over scalar C (`2.29×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `16,637 B` zero-libc Mach-O footprint and direct instruction-level auditability.
+> **Empirical Verdict (boottest-silicon — Apple M5 Max Census Dec 25, 2026):** **No for general production (`0.989×`, statistical tie vs. matched strict-IEEE-754 NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Dead heat (`3.0049 ms` vs. `2.9727 ms` = `0.989×`; `1.15×` on `nlsw88`, `0.96×` on `B=9,999`) after symmetric unhandicapping of both sides (which sped up BOTH ARM64 and NEON-C by `1.73×–1.74×` to identical `22.86 ns/draw`), while multi-core NEON-C (`1.26 ms`) beats 1-core ARM64 `2.39×`. Virtually all of the speedup over generic C (`3.70×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `16,637 B` zero-libc Mach-O footprint and direct instruction-level auditability.
 
-| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
+| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Generic C (`-O3` runtime-`K`) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Workload** (`IMF PortWatch 80k WCR (B=99,999; nlsw88 exact 4,096)`) | **`7.11 ms`** (`1.00×`) | `7.05 ms` (**`0.99×`**) | `16.26 ms (generic)` (`2.29×`) | 18.39 ms (NumPy) / 443.6 ms (Stata) (`58.7×` vs StataNow 19.5 boottest (e2e)) |
-| **Binary Footprint & Imports** | **`16,637 B`**, `159` NEON/Q ops, **`0` libc/libm imports** | `33–51 KiB` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Primary Workload (Apple M5 Max)** (`IMF PortWatch 80k WCR, B=99,999`) | **`3.0049 ms`** (`1.00×`) | `2.9727 ms` (**`0.989×`**) | `11.1218 ms` (`3.70×`) | 12.55 ms (NumPy M5 Max) / 443.6 ms (Stata M4 e2e, `58.7×`) |
+| **Binary Footprint & Imports** | **`16,637 B`**, `265` NEON/Q ops, **`0` libc/libm imports** | `34 KiB` (`clang`/LLVM; same backend as `rustc`) | `34 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
 | **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
 
 *Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.

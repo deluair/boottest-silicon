@@ -33,9 +33,44 @@
 #include <pthread.h>
 #endif
 
+#if defined(SPECIALIZE_K6) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 #define MAGIC_U64 0x3130424357533243ULL /* "C2SWCB01" little-endian */
 #define MAX_K 16
 #define MAX_DIM (1ULL << 28)
+
+#if defined(SPECIALIZE_K6) && defined(__aarch64__)
+static inline double dot_neon_f64(const double *restrict a, const double *restrict b, uint64_t n) {
+    float64x2_t acc0 = vdupq_n_f64(0.0);
+    float64x2_t acc1 = vdupq_n_f64(0.0);
+    float64x2_t acc2 = vdupq_n_f64(0.0);
+    float64x2_t acc3 = vdupq_n_f64(0.0);
+    uint64_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        acc0 = vfmaq_f64(acc0, vld1q_f64(a + i + 0), vld1q_f64(b + i + 0));
+        acc1 = vfmaq_f64(acc1, vld1q_f64(a + i + 2), vld1q_f64(b + i + 2));
+        acc2 = vfmaq_f64(acc2, vld1q_f64(a + i + 4), vld1q_f64(b + i + 4));
+        acc3 = vfmaq_f64(acc3, vld1q_f64(a + i + 6), vld1q_f64(b + i + 6));
+    }
+    acc0 = vaddq_f64(vaddq_f64(acc0, acc1), vaddq_f64(acc2, acc3));
+    if (i + 4 <= n) {
+        acc0 = vfmaq_f64(acc0, vld1q_f64(a + i + 0), vld1q_f64(b + i + 0));
+        acc0 = vfmaq_f64(acc0, vld1q_f64(a + i + 2), vld1q_f64(b + i + 2));
+        i += 4;
+    }
+    if (i + 2 <= n) {
+        acc0 = vfmaq_f64(acc0, vld1q_f64(a + i), vld1q_f64(b + i));
+        i += 2;
+    }
+    double s = vaddvq_f64(acc0);
+    if (i < n) {
+        s = fma(a[i], b[i], s);
+    }
+    return s;
+}
+#endif
 
 static inline uint64_t splitmix64_step(uint64_t idx, uint64_t seed) {
     uint64_t z = seed + idx * 0x9E3779B97F4A7C15ULL;
@@ -50,7 +85,7 @@ static inline double now_ms(void) {
     return (double)ts.tv_sec * 1e3 + (double)ts.tv_nsec * 1e-6;
 }
 
-static int invert_matrix(const double *A, double *Ainv, uint64_t K) {
+static int invert_matrix(const double *restrict A, double *restrict Ainv, uint64_t K) {
     double aug[MAX_K][2 * MAX_K];
     for (uint64_t i = 0; i < K; ++i) {
         for (uint64_t j = 0; j < K; ++j) {
@@ -113,18 +148,96 @@ typedef struct {
 } mc_job_t;
 
 #ifdef SPECIALIZE_K6
-static void run_mc_range_k6(mc_job_t *job) {
+static void run_mc_range_k6(mc_job_t *restrict job) {
     const uint64_t G = job->G;
     const uint64_t n_chunks = (G + 63) / 64;
-    const double *SW = job->SW_pad;
-    const double c0 = job->c[0], c1 = job->c[1], c2 = job->c[2];
-    const double c3 = job->c[3], c4 = job->c[4], c5 = job->c[5];
-    const double *H = job->H;
+    const double *restrict SW = job->SW_pad;
+    const double *restrict H = job->H;
     const double C0 = job->C0;
     const double thresh = job->thresh;
     const uint64_t seed = job->seed;
 
     uint64_t exceed = 0;
+#if defined(__aarch64__)
+    const float64x2_t c01 = vld1q_f64(job->c + 0);
+    const float64x2_t c23 = vld1q_f64(job->c + 2);
+    const float64x2_t c45 = vld1q_f64(job->c + 4);
+    uint64_t rng_idx = job->b_start * n_chunks + 1;
+
+    for (uint64_t b = job->b_start; b < job->b_end; ++b) {
+        float64x2_t t01 = vdupq_n_f64(0.0);
+        float64x2_t t23 = vdupq_n_f64(0.0);
+        float64x2_t t45 = vdupq_n_f64(0.0);
+        float64x2_t u01 = vdupq_n_f64(0.0);
+        float64x2_t u23 = vdupq_n_f64(0.0);
+        float64x2_t u45 = vdupq_n_f64(0.0);
+
+        const double *restrict sw = SW;
+        uint64_t rem_g = G;
+        while (rem_g > 0) {
+            uint64_t bits = splitmix64_step(rng_idx++, seed);
+            uint64_t chunk_len = (rem_g < 64) ? rem_g : 64;
+            rem_g -= chunk_len;
+            for (uint64_t j = 0; j < chunk_len; ++j) {
+                uint64x2_t smask = vdupq_n_u64((bits & 1ULL) << 63);
+                bits >>= 1;
+                t01 = vaddq_f64(
+                    t01, vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(vld1q_f64(sw + 0)), smask))
+                );
+                t23 = vaddq_f64(
+                    t23, vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(vld1q_f64(sw + 2)), smask))
+                );
+                t45 = vaddq_f64(
+                    t45, vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(vld1q_f64(sw + 4)), smask))
+                );
+                u01 = vaddq_f64(
+                    u01, vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(vld1q_f64(sw + 6)), smask))
+                );
+                u23 = vaddq_f64(
+                    u23, vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(vld1q_f64(sw + 8)), smask))
+                );
+                u45 = vaddq_f64(
+                    u45, vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(vld1q_f64(sw + 10)), smask))
+                );
+                sw += 12;
+            }
+        }
+
+        double num = vaddvq_f64(vfmaq_f64(vfmaq_f64(vmulq_f64(c01, t01), c23, t23), c45, t45));
+        double ut = vaddvq_f64(vfmaq_f64(vfmaq_f64(vmulq_f64(u01, t01), u23, t23), u45, t45));
+
+        double h0 = vaddvq_f64(
+            vfmaq_f64(vfmaq_f64(vmulq_f64(vld1q_f64(H + 0), t01), vld1q_f64(H + 2), t23), vld1q_f64(H + 4), t45)
+        );
+        double h1 = vaddvq_f64(
+            vfmaq_f64(vfmaq_f64(vmulq_f64(vld1q_f64(H + 6), t01), vld1q_f64(H + 8), t23), vld1q_f64(H + 10), t45)
+        );
+        float64x2_t tht_v = vmulq_f64((float64x2_t){h0, h1}, t01);
+
+        double h2 = vaddvq_f64(
+            vfmaq_f64(vfmaq_f64(vmulq_f64(vld1q_f64(H + 12), t01), vld1q_f64(H + 14), t23), vld1q_f64(H + 16), t45)
+        );
+        double h3 = vaddvq_f64(
+            vfmaq_f64(vfmaq_f64(vmulq_f64(vld1q_f64(H + 18), t01), vld1q_f64(H + 20), t23), vld1q_f64(H + 22), t45)
+        );
+        tht_v = vfmaq_f64(tht_v, (float64x2_t){h2, h3}, t23);
+
+        double h4 = vaddvq_f64(
+            vfmaq_f64(vfmaq_f64(vmulq_f64(vld1q_f64(H + 24), t01), vld1q_f64(H + 26), t23), vld1q_f64(H + 28), t45)
+        );
+        double h5 = vaddvq_f64(
+            vfmaq_f64(vfmaq_f64(vmulq_f64(vld1q_f64(H + 30), t01), vld1q_f64(H + 32), t23), vld1q_f64(H + 34), t45)
+        );
+        tht_v = vfmaq_f64(tht_v, (float64x2_t){h4, h5}, t45);
+
+        double tht = vaddvq_f64(tht_v);
+        double den_sq = C0 - 2.0 * ut + tht;
+        exceed += (uint64_t)((den_sq > 0.0) & ((num * num) > (thresh * den_sq)));
+    }
+#else
+    const double c0 = job->c[0], c1 = job->c[1], c2 = job->c[2];
+    const double c3 = job->c[3], c4 = job->c[4], c5 = job->c[5];
+
     for (uint64_t b = job->b_start; b < job->b_end; ++b) {
         double t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0, t4 = 0.0, t5 = 0.0;
         double u0 = 0.0, u1 = 0.0, u2 = 0.0, u3 = 0.0, u4 = 0.0, u5 = 0.0;
@@ -136,7 +249,7 @@ static void run_mc_range_k6(mc_job_t *job) {
             for (uint64_t g = g_start; g < g_end; ++g) {
                 double sgn = (bits & 1ULL) ? -1.0 : 1.0;
                 bits >>= 1;
-                const double *sw = SW + g * 12;
+                const double *restrict sw = SW + g * 12;
                 t0 += sgn * sw[0];
                 t1 += sgn * sw[1];
                 t2 += sgn * sw[2];
@@ -161,15 +274,14 @@ static void run_mc_range_k6(mc_job_t *job) {
         double h5 = H[30] * t0 + H[31] * t1 + H[32] * t2 + H[33] * t3 + H[34] * t4 + H[35] * t5;
         double tht = t0 * h0 + t1 * h1 + t2 * h2 + t3 * h3 + t4 * h4 + t5 * h5;
         double den_sq = C0 - 2.0 * ut + tht;
-        if (isfinite(den_sq) && den_sq > 0.0 && (num * num) > (thresh * den_sq)) {
-            exceed++;
-        }
+        exceed += (uint64_t)((den_sq > 0.0) & ((num * num) > (thresh * den_sq)));
     }
+#endif
     job->exceed = exceed;
 }
 #endif
 
-static void run_mc_range(mc_job_t *job) {
+static void run_mc_range(mc_job_t *restrict job) {
 #ifdef SPECIALIZE_K6
     if (job->K <= 6 && job->SW_pad != NULL) {
         run_mc_range_k6(job);
@@ -179,10 +291,10 @@ static void run_mc_range(mc_job_t *job) {
     const uint64_t G = job->G;
     const uint64_t K = job->K;
     const uint64_t n_chunks = (G + 63) / 64;
-    const double *S0 = job->S0;
-    const double *W = job->W;
-    const double *c = job->c;
-    const double *H = job->H;
+    const double *restrict S0 = job->S0;
+    const double *restrict W = job->W;
+    const double *restrict c = job->c;
+    const double *restrict H = job->H;
     const double C0 = job->C0;
     const double thresh = job->thresh;
     const uint64_t seed = job->seed;
@@ -306,9 +418,9 @@ int main(int argc, char **argv) {
     close(fd);
     if (base == MAP_FAILED) return 3;
 
-    const double *y = (const double *)(base + 64);
-    const double *X = y + N;
-    const uint32_t *cl = (const uint32_t *)(X + K * N);
+    const double *restrict y = (const double *)(base + 64);
+    const double *restrict X = y + N;
+    const uint32_t *restrict cl = (const uint32_t *)(X + K * N);
 
     /* Validate cluster IDs 0 <= cl[i] < G before workspace allocation & compute timer */
     for (uint64_t i = 0; i < N; ++i) {
@@ -319,27 +431,23 @@ int main(int argc, char **argv) {
     }
 
     /* Allocate workspace BEFORE compute timer (aligned identically with silicon_boottest!) */
-    double *e_u = (double *)malloc((size_t)N * sizeof(double));
-    double *e0 = (double *)malloc((size_t)N * sizeof(double));
-    double *S_u = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *S0 = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *Q = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *P = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *W = (double *)calloc((size_t)(G * K), sizeof(double));
-    double *a_vec = (double *)calloc((size_t)G, sizeof(double));
-    double *SW_pad = NULL;
+    double *restrict S_u = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *restrict S0 = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *restrict Q = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *restrict P = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *restrict W = (double *)calloc((size_t)(G * K), sizeof(double));
+    double *restrict a_vec = (double *)calloc((size_t)G, sizeof(double));
+    double *restrict SW_pad = NULL;
 #ifdef SPECIALIZE_K6
     if (K <= 6) {
         SW_pad = (double *)calloc((size_t)(G * 12), sizeof(double));
     }
 #endif
-    if (!e_u || !e0 || !S_u || !S0 || !Q || !P || !W || !a_vec
+    if (!S_u || !S0 || !Q || !P || !W || !a_vec
 #ifdef SPECIALIZE_K6
         || (K <= 6 && !SW_pad)
 #endif
     ) {
-        free(e_u);
-        free(e0);
         free(S_u);
         free(S0);
         free(Q);
@@ -358,23 +466,31 @@ int main(int argc, char **argv) {
     double XtX[MAX_K * MAX_K];
     double Xty[MAX_K];
     for (uint64_t a = 0; a < K; ++a) {
-        const double *Xa = X + a * N;
+        const double *restrict Xa = X + a * N;
+#if defined(SPECIALIZE_K6) && defined(__aarch64__)
+        Xty[a] = dot_neon_f64(Xa, y, N);
+        for (uint64_t b = a; b < K; ++b) {
+            const double *restrict Xb = X + b * N;
+            double s = dot_neon_f64(Xa, Xb, N);
+            XtX[a * K + b] = s;
+            XtX[b * K + a] = s;
+        }
+#else
         double sy = 0.0;
         for (uint64_t i = 0; i < N; ++i) sy += Xa[i] * y[i];
         Xty[a] = sy;
         for (uint64_t b = a; b < K; ++b) {
-            const double *Xb = X + b * N;
+            const double *restrict Xb = X + b * N;
             double s = 0.0;
             for (uint64_t i = 0; i < N; ++i) s += Xa[i] * Xb[i];
             XtX[a * K + b] = s;
             XtX[b * K + a] = s;
         }
+#endif
     }
 
     double XtX_inv[MAX_K * MAX_K];
     if (invert_matrix(XtX, XtX_inv, K) != 0) {
-        free(e_u);
-        free(e0);
         free(S_u);
         free(S0);
         free(Q);
@@ -401,8 +517,6 @@ int main(int argc, char **argv) {
     if (restricted) {
         double diag = XtX_inv[test_col * K + test_col];
         if (!(diag > 0.0) || !isfinite(diag)) {
-            free(e_u);
-            free(e0);
             free(S_u);
             free(S0);
             free(Q);
@@ -415,34 +529,145 @@ int main(int argc, char **argv) {
         }
         double ratio = beta[test_col] / diag;
         for (uint64_t j = 0; j < K; ++j) beta_r[j] = beta[j] - ratio * c[j];
+    } else {
+        for (uint64_t j = 0; j < K; ++j) beta_r[j] = beta[j];
     }
 
-    for (uint64_t i = 0; i < N; ++i) {
-        double yhat = 0.0;
-        double wi = 0.0;
-        for (uint64_t j = 0; j < K; ++j) {
-            double xij = X[j * N + i];
-            yhat += xij * beta[j];
-            wi += xij * c[j];
+#if defined(SPECIALIZE_K6) && defined(__aarch64__)
+    if (K == 6) {
+        const double *restrict X0 = X + 0 * N;
+        const double *restrict X1 = X + 1 * N;
+        const double *restrict X2 = X + 2 * N;
+        const double *restrict X3 = X + 3 * N;
+        const double *restrict X4 = X + 4 * N;
+        const double *restrict X5 = X + 5 * N;
+        const float64x2_t b01 = vld1q_f64(beta + 0);
+        const float64x2_t b23 = vld1q_f64(beta + 2);
+        const float64x2_t b45 = vld1q_f64(beta + 4);
+        const float64x2_t c01 = vld1q_f64(c + 0);
+        const float64x2_t c23 = vld1q_f64(c + 2);
+        const float64x2_t c45 = vld1q_f64(c + 4);
+        const float64x2_t br01 = vld1q_f64(beta_r + 0);
+        const float64x2_t br23 = vld1q_f64(beta_r + 2);
+        const float64x2_t br45 = vld1q_f64(beta_r + 4);
+
+        uint64_t i = 0;
+        for (; i + 2 <= N; i += 2) {
+            float64x2_t yv = vld1q_f64(y + i);
+            float64x2_t x0 = vld1q_f64(X0 + i);
+            float64x2_t x1 = vld1q_f64(X1 + i);
+            float64x2_t x2 = vld1q_f64(X2 + i);
+            float64x2_t x3 = vld1q_f64(X3 + i);
+            float64x2_t x4 = vld1q_f64(X4 + i);
+            float64x2_t x5 = vld1q_f64(X5 + i);
+
+            float64x2_t yhat = vmulq_laneq_f64(x0, b01, 0);
+            yhat = vfmaq_laneq_f64(yhat, x1, b01, 1);
+            yhat = vfmaq_laneq_f64(yhat, x2, b23, 0);
+            yhat = vfmaq_laneq_f64(yhat, x3, b23, 1);
+            yhat = vfmaq_laneq_f64(yhat, x4, b45, 0);
+            yhat = vfmaq_laneq_f64(yhat, x5, b45, 1);
+            float64x2_t ev = vsubq_f64(yv, yhat);
+
+            float64x2_t wv = vmulq_laneq_f64(x0, c01, 0);
+            wv = vfmaq_laneq_f64(wv, x1, c01, 1);
+            wv = vfmaq_laneq_f64(wv, x2, c23, 0);
+            wv = vfmaq_laneq_f64(wv, x3, c23, 1);
+            wv = vfmaq_laneq_f64(wv, x4, c45, 0);
+            wv = vfmaq_laneq_f64(wv, x5, c45, 1);
+
+            float64x2_t e0v = ev;
+            if (restricted) {
+                float64x2_t yhat_r = vmulq_laneq_f64(x0, br01, 0);
+                yhat_r = vfmaq_laneq_f64(yhat_r, x1, br01, 1);
+                yhat_r = vfmaq_laneq_f64(yhat_r, x2, br23, 0);
+                yhat_r = vfmaq_laneq_f64(yhat_r, x3, br23, 1);
+                yhat_r = vfmaq_laneq_f64(yhat_r, x4, br45, 0);
+                yhat_r = vfmaq_laneq_f64(yhat_r, x5, br45, 1);
+                e0v = vsubq_f64(yv, yhat_r);
+            }
+
+            float64x2_t r0_01 = vtrn1q_f64(x0, x1);
+            float64x2_t r1_01 = vtrn2q_f64(x0, x1);
+            float64x2_t r0_23 = vtrn1q_f64(x2, x3);
+            float64x2_t r1_23 = vtrn2q_f64(x2, x3);
+            float64x2_t r0_45 = vtrn1q_f64(x4, x5);
+            float64x2_t r1_45 = vtrn2q_f64(x4, x5);
+
+            size_t off0 = (size_t)cl[i] * 6;
+            double *su0 = S_u + off0;
+            double *s00 = S0 + off0;
+            double *q0 = Q + off0;
+            vst1q_f64(su0 + 0, vfmaq_laneq_f64(vld1q_f64(su0 + 0), r0_01, ev, 0));
+            vst1q_f64(su0 + 2, vfmaq_laneq_f64(vld1q_f64(su0 + 2), r0_23, ev, 0));
+            vst1q_f64(su0 + 4, vfmaq_laneq_f64(vld1q_f64(su0 + 4), r0_45, ev, 0));
+            vst1q_f64(s00 + 0, vfmaq_laneq_f64(vld1q_f64(s00 + 0), r0_01, e0v, 0));
+            vst1q_f64(s00 + 2, vfmaq_laneq_f64(vld1q_f64(s00 + 2), r0_23, e0v, 0));
+            vst1q_f64(s00 + 4, vfmaq_laneq_f64(vld1q_f64(s00 + 4), r0_45, e0v, 0));
+            vst1q_f64(q0 + 0, vfmaq_laneq_f64(vld1q_f64(q0 + 0), r0_01, wv, 0));
+            vst1q_f64(q0 + 2, vfmaq_laneq_f64(vld1q_f64(q0 + 2), r0_23, wv, 0));
+            vst1q_f64(q0 + 4, vfmaq_laneq_f64(vld1q_f64(q0 + 4), r0_45, wv, 0));
+
+            size_t off1 = (size_t)cl[i + 1] * 6;
+            double *su1 = S_u + off1;
+            double *s01 = S0 + off1;
+            double *q1 = Q + off1;
+            vst1q_f64(su1 + 0, vfmaq_laneq_f64(vld1q_f64(su1 + 0), r1_01, ev, 1));
+            vst1q_f64(su1 + 2, vfmaq_laneq_f64(vld1q_f64(su1 + 2), r1_23, ev, 1));
+            vst1q_f64(su1 + 4, vfmaq_laneq_f64(vld1q_f64(su1 + 4), r1_45, ev, 1));
+            vst1q_f64(s01 + 0, vfmaq_laneq_f64(vld1q_f64(s01 + 0), r1_01, e0v, 1));
+            vst1q_f64(s01 + 2, vfmaq_laneq_f64(vld1q_f64(s01 + 2), r1_23, e0v, 1));
+            vst1q_f64(s01 + 4, vfmaq_laneq_f64(vld1q_f64(s01 + 4), r1_45, e0v, 1));
+            vst1q_f64(q1 + 0, vfmaq_laneq_f64(vld1q_f64(q1 + 0), r1_01, wv, 1));
+            vst1q_f64(q1 + 2, vfmaq_laneq_f64(vld1q_f64(q1 + 2), r1_23, wv, 1));
+            vst1q_f64(q1 + 4, vfmaq_laneq_f64(vld1q_f64(q1 + 4), r1_45, wv, 1));
         }
-        double ei = y[i] - yhat;
-        e_u[i] = ei;
-        double e0i = ei;
-        if (restricted) {
-            double yhat_r = 0.0;
-            for (uint64_t j = 0; j < K; ++j) yhat_r += X[j * N + i] * beta_r[j];
-            e0i = y[i] - yhat_r;
+        for (; i < N; ++i) {
+            double yhat = 0.0, wi = 0.0, yhat_r = 0.0;
+            for (uint64_t j = 0; j < 6; ++j) {
+                double xij = X[j * N + i];
+                yhat += xij * beta[j];
+                wi += xij * c[j];
+                yhat_r += xij * beta_r[j];
+            }
+            double ei = y[i] - yhat;
+            double e0i = restricted ? (y[i] - yhat_r) : ei;
+            size_t off = (size_t)cl[i] * 6;
+            for (uint64_t j = 0; j < 6; ++j) {
+                double xij = X[j * N + i];
+                S_u[off + j] += xij * ei;
+                S0[off + j] += xij * e0i;
+                Q[off + j] += wi * xij;
+            }
         }
-        e0[i] = e0i;
-        uint32_t g = cl[i];
-        double *su_g = S_u + (size_t)g * K;
-        double *s0_g = S0 + (size_t)g * K;
-        double *q_g = Q + (size_t)g * K;
-        for (uint64_t j = 0; j < K; ++j) {
-            double xij = X[j * N + i];
-            su_g[j] += xij * ei;
-            s0_g[j] += xij * e0i;
-            q_g[j] += wi * xij;
+    } else
+#endif
+    {
+        for (uint64_t i = 0; i < N; ++i) {
+            double yhat = 0.0;
+            double wi = 0.0;
+            for (uint64_t j = 0; j < K; ++j) {
+                double xij = X[j * N + i];
+                yhat += xij * beta[j];
+                wi += xij * c[j];
+            }
+            double ei = y[i] - yhat;
+            double e0i = ei;
+            if (restricted) {
+                double yhat_r = 0.0;
+                for (uint64_t j = 0; j < K; ++j) yhat_r += X[j * N + i] * beta_r[j];
+                e0i = y[i] - yhat_r;
+            }
+            uint32_t g = cl[i];
+            double *su_g = S_u + (size_t)g * K;
+            double *s0_g = S0 + (size_t)g * K;
+            double *q_g = Q + (size_t)g * K;
+            for (uint64_t j = 0; j < K; ++j) {
+                double xij = X[j * N + i];
+                su_g[j] += xij * ei;
+                s0_g[j] += xij * e0i;
+                q_g[j] += wi * xij;
+            }
         }
     }
 
@@ -453,8 +678,6 @@ int main(int argc, char **argv) {
         v0_unscaled += sc * sc;
     }
     if (!(v0_unscaled > 0.0) || !isfinite(v0_unscaled)) {
-        free(e_u);
-        free(e0);
         free(S_u);
         free(S0);
         free(Q);
@@ -636,8 +859,6 @@ int main(int argc, char **argv) {
     }
     printf("COMPUTE_MS=%.16e\n", compute_ms);
 
-    free(e_u);
-    free(e0);
     free(S_u);
     free(S0);
     free(Q);

@@ -11,6 +11,7 @@ from silicon.macho import emit_macho_arm64
 
 def test_boottest_critical_arm64_and_neon_encodings(tmp_path: pathlib.Path) -> None:
     asm = Arm64Asm()
+    asm.movi_2d_zero(16)
     asm.rbit(9, 26)
     asm.clz(9, 9)
     asm.eor_reg_lsr(8, 8, 8, 30)
@@ -19,6 +20,10 @@ def test_boottest_critical_arm64_and_neon_encodings(tmp_path: pathlib.Path) -> N
     asm.eor_v16b(0, 0, 7)
     asm.fadd_2d(16, 16, 0)
     asm.fmla_2d(10, 6, 16)
+    asm.fmla_2d_lane(0, 1, 16, 1)
+    asm.fmul_2d_lane(2, 3, 24, 0)
+    asm.zip1_2d(10, 1, 2)
+    asm.zip2_2d(11, 1, 2)
     asm.faddp_d(10, 10)
     asm.ins_d_from_d0(6, 1, 7)
     asm.mrs_cntvct(9)
@@ -33,6 +38,7 @@ def test_boottest_critical_arm64_and_neon_encodings(tmp_path: pathlib.Path) -> N
     disasm = proc.stdout.lower()
 
     expected_tokens = [
+        "movi.2d\tv16, #0000000000000000",
         "rbit\tx9, x26",
         "clz\tx9, x9",
         "eor\tx8, x8, x8, lsr #30",
@@ -41,6 +47,10 @@ def test_boottest_critical_arm64_and_neon_encodings(tmp_path: pathlib.Path) -> N
         "eor.16b\tv0, v0, v7",
         "fadd.2d\tv16, v16, v0",
         "fmla.2d\tv10, v6, v16",
+        "fmla.2d\tv0, v1, v16[1]",
+        "fmul.2d\tv2, v3, v24[0]",
+        "zip1.2d\tv10, v1, v2",
+        "zip2.2d\tv11, v1, v2",
         "faddp.2d\td10, v10",
         "mrs\tx9, cntvct_el0",
         "mrs\tx10, cntfrq_el0",

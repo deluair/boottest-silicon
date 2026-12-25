@@ -96,11 +96,8 @@ S_SW = 256
 S_SGN = 264
 S_T_VEC = 272
 S_U_VEC = 280
-S_E_U = 288
-S_E0 = 296
-S_W_OBS = 304
 WS_SLOT_FIRST = S_XTX
-WS_SLOT_LAST = S_W_OBS
+WS_SLOT_LAST = S_U_VEC
 
 # Computed outputs
 S_BETA_TEST = 320
@@ -433,11 +430,6 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.lsl_imm(10, 22, 3)  # G * 8
     _emit_reserve(asm, 10, S_SGN)
 
-    asm.lsl_imm(10, 19, 3)  # N * 8
-    _emit_reserve(asm, 10, S_E_U)
-    _emit_reserve(asm, 10, S_E0)
-    _emit_reserve(asm, 10, S_W_OBS)
-
     # Round total workspace size up to 16 KiB Apple Silicon page
     asm.mov_imm64(9, 16383)
     asm.add(21, 21, 9)
@@ -466,100 +458,51 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
 
 
 def _emit_dot_neon_subroutine(asm: Arm64Asm) -> None:
-    """4-wide unrolled NEON 128-bit FP64 dot product: (x0=a, x1=b, x2=n) -> d0."""
+    """8-wide (4-accumulator) unrolled NEON 128-bit FP64 dot product: (x0=a, x1=b, x2=n) -> d0."""
     asm.label("_dot_neon")
-    asm.eor_v16b(0, 0, 0)
-    asm.eor_v16b(1, 1, 1)
+    asm.movi_2d_zero(0)
+    asm.movi_2d_zero(1)
+    asm.movi_2d_zero(2)
+    asm.movi_2d_zero(3)
 
-    asm.lsr_imm(9, 2, 2)  # n / 4
-    asm.cbz(9, "_dot_rem2")
-    asm.label("_dot_loop4")
-    asm.ldr_q_post(2, 0, 16)
-    asm.ldr_q_post(3, 1, 16)
-    asm.ldr_q_post(4, 0, 16)
-    asm.ldr_q_post(5, 1, 16)
-    asm.fmla_2d(0, 2, 3)
-    asm.fmla_2d(1, 4, 5)
+    asm.lsr_imm(9, 2, 3)  # n / 8
+    asm.cbz(9, "_dot_rem4")
+    asm.label("_dot_loop8")
+    asm.ldp_q_post(4, 5, 0, 32)
+    asm.ldp_q_post(6, 7, 1, 32)
+    asm.fmla_2d(0, 4, 6)
+    asm.fmla_2d(1, 5, 7)
+    asm.ldp_q_post(4, 5, 0, 32)
+    asm.ldp_q_post(6, 7, 1, 32)
+    asm.fmla_2d(2, 4, 6)
+    asm.fmla_2d(3, 5, 7)
     asm.subs_imm(9, 9, 1)
-    asm.b_cond("ne", "_dot_loop4")
+    asm.b_cond("ne", "_dot_loop8")
     asm.fadd_2d(0, 0, 1)
+    asm.fadd_2d(2, 2, 3)
+    asm.fadd_2d(0, 0, 2)
+
+    asm.label("_dot_rem4")
+    asm.tbz(2, 2, "_dot_rem2")
+    asm.ldp_q_post(4, 5, 0, 32)
+    asm.ldp_q_post(6, 7, 1, 32)
+    asm.fmla_2d(0, 4, 6)
+    asm.fmla_2d(0, 5, 7)
 
     asm.label("_dot_rem2")
     asm.tbz(2, 1, "_dot_rem1")
-    asm.ldr_q_post(2, 0, 16)
-    asm.ldr_q_post(3, 1, 16)
-    asm.fmla_2d(0, 2, 3)
+    asm.ldr_q_post(4, 0, 16)
+    asm.ldr_q_post(6, 1, 16)
+    asm.fmla_2d(0, 4, 6)
 
     asm.label("_dot_rem1")
     asm.faddp_d(0, 0)
     asm.tbz(2, 0, "_dot_done")
-    asm.ldr_d(2, 0, 0)
-    asm.ldr_d(3, 1, 0)
-    asm.fmadd_d(0, 2, 3, 0)
+    asm.ldr_d(4, 0, 0)
+    asm.ldr_d(6, 1, 0)
+    asm.fmadd_d(0, 4, 6, 0)
 
     asm.label("_dot_done")
-    asm.ret()
-
-
-def _emit_axpy_neon_subroutine(asm: Arm64Asm) -> None:
-    """4-wide unrolled NEON 128-bit FP64 AXPY: dst[i] += d0 * src[i] (x0=dst, x1=src, x2=n, d0=alpha)."""
-    asm.label("_axpy_neon")
-    asm.dup_2d_elem0(6, 0)
-
-    asm.lsr_imm(9, 2, 2)  # n / 4
-    asm.cbz(9, "_axpy_rem2")
-    asm.label("_axpy_loop4")
-    asm.ldr_q(1, 0, 0)
-    asm.ldr_q(2, 0, 16)
-    asm.ldr_q_post(3, 1, 16)
-    asm.ldr_q_post(4, 1, 16)
-    asm.fmla_2d(1, 3, 6)
-    asm.fmla_2d(2, 4, 6)
-    asm.str_q_post(1, 0, 16)
-    asm.str_q_post(2, 0, 16)
-    asm.subs_imm(9, 9, 1)
-    asm.b_cond("ne", "_axpy_loop4")
-
-    asm.label("_axpy_rem2")
-    asm.tbz(2, 1, "_axpy_rem1")
-    asm.ldr_q(1, 0, 0)
-    asm.ldr_q_post(3, 1, 16)
-    asm.fmla_2d(1, 3, 6)
-    asm.str_q_post(1, 0, 16)
-
-    asm.label("_axpy_rem1")
-    asm.tbz(2, 0, "_axpy_done")
-    asm.ldr_d(1, 0, 0)
-    asm.ldr_d(3, 1, 0)
-    asm.fmadd_d(1, 3, 0, 1)
-    asm.str_d(1, 0, 0)
-
-    asm.label("_axpy_done")
-    asm.ret()
-
-
-def _emit_copy_neon_subroutine(asm: Arm64Asm) -> None:
-    """Copy n FP64 elements: dst[0..n-1] = src[0..n-1] (x0=dst, x1=src, x2=n)."""
-    asm.label("_copy_neon")
-    asm.lsr_imm(9, 2, 2)
-    asm.cbz(9, "_copy_rem2")
-    asm.label("_copy_loop4")
-    asm.ldp_q_post(0, 1, 1, 32)
-    asm.stp_q_post(0, 1, 0, 32)
-    asm.subs_imm(9, 9, 1)
-    asm.b_cond("ne", "_copy_loop4")
-
-    asm.label("_copy_rem2")
-    asm.tbz(2, 1, "_copy_rem1")
-    asm.ldr_q_post(0, 1, 16)
-    asm.str_q_post(0, 0, 16)
-
-    asm.label("_copy_rem1")
-    asm.tbz(2, 0, "_copy_done")
-    asm.ldr_d(0, 1, 0)
-    asm.str_d(0, 0, 0)
-
-    asm.label("_copy_done")
     asm.ret()
 
 
@@ -812,7 +755,7 @@ def _emit_stage1_ols_and_crv1(asm: Arm64Asm) -> None:
     asm.label("_beta_a")
     asm.cmp(4, 20)
     asm.b_cond("ge", "_beta_done")
-    asm.eor_v16b(0, 0, 0)  # d0 = 0.0
+    asm.movi_2d_zero(0)  # d0 = 0.0
     asm.movz(5, 0)
     asm.label("_beta_b")
     asm.cmp(5, 20)
@@ -837,7 +780,10 @@ def _emit_stage1_ols_and_crv1(asm: Arm64Asm) -> None:
     asm.ldr_d_reg_lsl3(0, 23, 25)
     _st_sd(asm, 0, S_BETA_TEST)
 
-    # Compute restricted beta_r = beta - (beta[test_col] / XtX_inv[tc, tc]) * c
+    # Compute beta_r = beta - (beta[test_col] / XtX_inv[tc, tc]) * c for WCR, or copy beta for WCU
+    _ld_s(asm, 26, S_BETA_R)
+    _ld_s(asm, 9, S_FLAGS)
+    asm.tbz(9, 0, "_betar_copy_wcu")
     asm.madd(8, 25, 20, 25)
     asm.ldr_d_reg_lsl3(1, 21, 8)  # XtX_inv[tc, tc]
     asm.fcmp_d_zero(1)
@@ -851,7 +797,6 @@ def _emit_stage1_ols_and_crv1(asm: Arm64Asm) -> None:
     emit_exit(asm, 6)
     asm.label("_xtx_tc_fin")
     asm.fdiv_d(2, 0, 1)  # d2 = ratio
-    _ld_s(asm, 26, S_BETA_R)
     asm.movz(4, 0)
     asm.label("_betar_loop")
     asm.cmp(4, 20)
@@ -862,146 +807,304 @@ def _emit_stage1_ols_and_crv1(asm: Arm64Asm) -> None:
     asm.str_d_reg_lsl3(3, 26, 4)
     asm.add_imm(4, 4, 1)
     asm.b("_betar_loop")
+    asm.b("_betar_done")
+
+    asm.label("_betar_copy_wcu")
+    asm.movz(4, 0)
+    asm.label("_betar_wcu_loop")
+    asm.cmp(4, 20)
+    asm.b_cond("ge", "_betar_done")
+    asm.ldr_d_reg_lsl3(3, 23, 4)
+    asm.str_d_reg_lsl3(3, 26, 4)
+    asm.add_imm(4, 4, 1)
+    asm.b("_betar_wcu_loop")
+
     asm.label("_betar_done")
+    # Fused single-pass residual & cluster scatter into S_u, S0, Q (zero N-length temp buffers!)
+    asm.cmp_imm(20, 6)
+    asm.b_cond("ne", "_scat_general")
 
-    # Vectorized NEON residual & w_obs passes (column-major -> 100% L1 sequential!)
-    # 1) e_u = y - sum_j beta[j] * X_j
-    _ld_s(asm, 0, S_E_U)
-    _ld_s(asm, 1, S_IN_Y)
-    asm.mov(2, 19)
-    asm.bl("_copy_neon")
+    # ---- K == 6 Fast Path: 2-row-at-a-time 128-bit NEON fused residual + cluster scatter ----
+    _ld_s(asm, 4, S_BETA)
+    asm.ldp_q(16, 17, 4, 0)
+    asm.ldr_q(18, 4, 32)
+    _ld_s(asm, 4, S_C_VEC)
+    asm.ldp_q(19, 20, 4, 0)
+    asm.ldr_q(21, 4, 32)
+    _ld_s(asm, 4, S_BETA_R)
+    asm.ldp_q(22, 23, 4, 0)
+    asm.ldr_q(24, 4, 32)
 
+    _ld_s(asm, 0, S_IN_Y)  # y cursor
+    _ld_s(asm, 9, S_IN_X)  # X0 cursor
+    asm.add(10, 9, 19, shift_lsl=3)  # X1
+    asm.add(11, 10, 19, shift_lsl=3)  # X2
+    asm.add(12, 11, 19, shift_lsl=3)  # X3
+    asm.add(13, 12, 19, shift_lsl=3)  # X4
+    asm.add(14, 13, 19, shift_lsl=3)  # X5
+    _ld_s(asm, 15, S_IN_CL)  # cl cursor
+    _ld_s(asm, 20, S_SU)
+    _ld_s(asm, 21, S_S0)
+    _ld_s(asm, 22, S_Q)
+
+    asm.lsr_imm(23, 19, 1)  # pairs = N >> 1
+    asm.cbz(23, "_scat_k6_tail")
+
+    asm.label("_scat_k6_loop")
+    asm.ldr_q_post(0, 0, 16)  # yv = y[i..i+1]
+    asm.ldr_q_post(1, 9, 16)  # x0
+    asm.ldr_q_post(2, 10, 16)  # x1
+    asm.ldr_q_post(3, 11, 16)  # x2
+    asm.ldr_q_post(4, 12, 16)  # x3
+    asm.ldr_q_post(5, 13, 16)  # x4
+    asm.ldr_q_post(6, 14, 16)  # x5
+
+    # ev = yv - X * beta
+    asm.fmul_2d_lane(7, 1, 16, 0)
+    asm.fmla_2d_lane(7, 2, 16, 1)
+    asm.fmla_2d_lane(7, 3, 17, 0)
+    asm.fmla_2d_lane(7, 4, 17, 1)
+    asm.fmla_2d_lane(7, 5, 18, 0)
+    asm.fmla_2d_lane(7, 6, 18, 1)
+    asm.fsub_2d(7, 0, 7)
+
+    # wv = X * c
+    asm.fmul_2d_lane(8, 1, 19, 0)
+    asm.fmla_2d_lane(8, 2, 19, 1)
+    asm.fmla_2d_lane(8, 3, 20, 0)
+    asm.fmla_2d_lane(8, 4, 20, 1)
+    asm.fmla_2d_lane(8, 5, 21, 0)
+    asm.fmla_2d_lane(8, 6, 21, 1)
+
+    # e0v = yv - X * beta_r
+    asm.fmul_2d_lane(9, 1, 22, 0)
+    asm.fmla_2d_lane(9, 2, 22, 1)
+    asm.fmla_2d_lane(9, 3, 23, 0)
+    asm.fmla_2d_lane(9, 4, 23, 1)
+    asm.fmla_2d_lane(9, 5, 24, 0)
+    asm.fmla_2d_lane(9, 6, 24, 1)
+    asm.fsub_2d(9, 0, 9)
+
+    # Transpose 2x6 columns -> row 0 (v10, v12, v14) and row 1 (v11, v13, v15)
+    asm.zip1_2d(10, 1, 2)
+    asm.zip2_2d(11, 1, 2)
+    asm.zip1_2d(12, 3, 4)
+    asm.zip2_2d(13, 3, 4)
+    asm.zip1_2d(14, 5, 6)
+    asm.zip2_2d(15, 5, 6)
+
+    # Load g0, g1 and compute byte offsets g * 48 = (g * 3) << 4
+    asm.ldr_w(5, 15, 0)
+    asm.ldr_w(6, 15, 4)
+    asm.add_imm(15, 15, 8)
+    asm.add(5, 5, 5, shift_lsl=1)
+    asm.lsl_imm(5, 5, 4)
+    asm.add(6, 6, 6, shift_lsl=1)
+    asm.lsl_imm(6, 6, 4)
+
+    # Scatter row 0 (lane 0) into S_u[g0], S0[g0], Q[g0]
+    asm.add(7, 20, 5)
+    asm.ldp_q(0, 1, 7, 0)
+    asm.ldr_q(2, 7, 32)
+    asm.fmla_2d_lane(0, 10, 7, 0)
+    asm.fmla_2d_lane(1, 12, 7, 0)
+    asm.fmla_2d_lane(2, 14, 7, 0)
+    asm.stp_q(0, 1, 7, 0)
+    asm.str_q(2, 7, 32)
+
+    asm.add(7, 21, 5)
+    asm.ldp_q(3, 4, 7, 0)
+    asm.ldr_q(5, 7, 32)
+    asm.fmla_2d_lane(3, 10, 9, 0)
+    asm.fmla_2d_lane(4, 12, 9, 0)
+    asm.fmla_2d_lane(5, 14, 9, 0)
+    asm.stp_q(3, 4, 7, 0)
+    asm.str_q(5, 7, 32)
+
+    asm.add(7, 22, 5)
+    asm.ldp_q(25, 26, 7, 0)
+    asm.ldr_q(27, 7, 32)
+    asm.fmla_2d_lane(25, 10, 8, 0)
+    asm.fmla_2d_lane(26, 12, 8, 0)
+    asm.fmla_2d_lane(27, 14, 8, 0)
+    asm.stp_q(25, 26, 7, 0)
+    asm.str_q(27, 7, 32)
+
+    # Scatter row 1 (lane 1) into S_u[g1], S0[g1], Q[g1]
+    asm.add(7, 20, 6)
+    asm.ldp_q(0, 1, 7, 0)
+    asm.ldr_q(2, 7, 32)
+    asm.fmla_2d_lane(0, 11, 7, 1)
+    asm.fmla_2d_lane(1, 13, 7, 1)
+    asm.fmla_2d_lane(2, 15, 7, 1)
+    asm.stp_q(0, 1, 7, 0)
+    asm.str_q(2, 7, 32)
+
+    asm.add(7, 21, 6)
+    asm.ldp_q(3, 4, 7, 0)
+    asm.ldr_q(5, 7, 32)
+    asm.fmla_2d_lane(3, 11, 9, 1)
+    asm.fmla_2d_lane(4, 13, 9, 1)
+    asm.fmla_2d_lane(5, 15, 9, 1)
+    asm.stp_q(3, 4, 7, 0)
+    asm.str_q(5, 7, 32)
+
+    asm.add(7, 22, 6)
+    asm.ldp_q(25, 26, 7, 0)
+    asm.ldr_q(27, 7, 32)
+    asm.fmla_2d_lane(25, 11, 8, 1)
+    asm.fmla_2d_lane(26, 13, 8, 1)
+    asm.fmla_2d_lane(27, 15, 8, 1)
+    asm.stp_q(25, 26, 7, 0)
+    asm.str_q(27, 7, 32)
+
+    asm.subs_imm(23, 23, 1)
+    asm.b_cond("ne", "_scat_k6_loop")
+
+    asm.label("_scat_k6_tail")
+    asm.tbz(19, 0, "_scat_k6_finish")
+    asm.ldr_d(0, 0, 0)  # y[N-1]
+    asm.ldr_d(10, 9, 0)
+    asm.ldr_d(1, 10, 0)
+    asm.ins_d_from_d0(10, 1, 1)  # r_01
+    asm.ldr_d(12, 11, 0)
+    asm.ldr_d(1, 12, 0)
+    asm.ins_d_from_d0(12, 1, 1)  # r_23
+    asm.ldr_d(14, 13, 0)
+    asm.ldr_d(1, 14, 0)
+    asm.ins_d_from_d0(14, 1, 1)  # r_45
+
+    asm.fmul_2d(7, 10, 16)
+    asm.fmla_2d(7, 12, 17)
+    asm.fmla_2d(7, 14, 18)
+    asm.faddp_d(7, 7)
+    asm.fsub_d(7, 0, 7)  # d7 = e_u
+
+    asm.fmul_2d(8, 10, 19)
+    asm.fmla_2d(8, 12, 20)
+    asm.fmla_2d(8, 14, 21)
+    asm.faddp_d(8, 8)  # d8 = w
+
+    asm.fmul_2d(9, 10, 22)
+    asm.fmla_2d(9, 12, 23)
+    asm.fmla_2d(9, 14, 24)
+    asm.faddp_d(9, 9)
+    asm.fsub_d(9, 0, 9)  # d9 = e0
+
+    asm.ldr_w(5, 15, 0)
+    asm.add(5, 5, 5, shift_lsl=1)
+    asm.lsl_imm(5, 5, 4)
+
+    asm.add(7, 20, 5)
+    asm.ldp_q(0, 1, 7, 0)
+    asm.ldr_q(2, 7, 32)
+    asm.fmla_2d_lane(0, 10, 7, 0)
+    asm.fmla_2d_lane(1, 12, 7, 0)
+    asm.fmla_2d_lane(2, 14, 7, 0)
+    asm.stp_q(0, 1, 7, 0)
+    asm.str_q(2, 7, 32)
+
+    asm.add(7, 21, 5)
+    asm.ldp_q(3, 4, 7, 0)
+    asm.ldr_q(5, 7, 32)
+    asm.fmla_2d_lane(3, 10, 9, 0)
+    asm.fmla_2d_lane(4, 12, 9, 0)
+    asm.fmla_2d_lane(5, 14, 9, 0)
+    asm.stp_q(3, 4, 7, 0)
+    asm.str_q(5, 7, 32)
+
+    asm.add(7, 22, 5)
+    asm.ldp_q(25, 26, 7, 0)
+    asm.ldr_q(27, 7, 32)
+    asm.fmla_2d_lane(25, 10, 8, 0)
+    asm.fmla_2d_lane(26, 12, 8, 0)
+    asm.fmla_2d_lane(27, 14, 8, 0)
+    asm.stp_q(25, 26, 7, 0)
+    asm.str_q(27, 7, 32)
+
+    asm.label("_scat_k6_finish")
+    _ld_s(asm, 20, S_K)
+    asm.b("_scat_done")
+
+    # ---- General Fused Single-Pass Residual + Cluster Scatter (any 1 <= K <= 16) ----
+    asm.label("_scat_general")
     _ld_s(asm, 21, S_IN_X)
-    _ld_s(asm, 22, S_BETA)
-    _ld_s(asm, 23, S_E_U)
-    asm.movz(25, 0)
-    asm.label("_eu_col")
-    asm.cmp(25, 20)
-    asm.b_cond("ge", "_eu_done")
-    asm.ldr_d_reg_lsl3(0, 22, 25)
-    asm.fneg_d(0, 0)  # -beta[j]
-    asm.mov(0, 23)  # dst = e_u
-    asm.mul(9, 25, 19)
-    asm.add(1, 21, 9, shift_lsl=3)  # X_j
-    asm.mov(2, 19)
-    asm.bl("_axpy_neon")
-    asm.add_imm(25, 25, 1)
-    asm.b("_eu_col")
-    asm.label("_eu_done")
-
-    # 2) w_obs = sum_j c[j] * X_j (S_W_OBS already zeroed by MAP_ANON!)
-    _ld_s(asm, 22, S_C_VEC)
-    _ld_s(asm, 23, S_W_OBS)
-    asm.movz(25, 0)
-    asm.label("_wobs_col")
-    asm.cmp(25, 20)
-    asm.b_cond("ge", "_wobs_done")
-    asm.ldr_d_reg_lsl3(0, 22, 25)  # c[j]
-    asm.mov(0, 23)
-    asm.mul(9, 25, 19)
-    asm.add(1, 21, 9, shift_lsl=3)
-    asm.mov(2, 19)
-    asm.bl("_axpy_neon")
-    asm.add_imm(25, 25, 1)
-    asm.b("_wobs_col")
-    asm.label("_wobs_done")
-
-    # 3) If WCR (flags & 1): e0 = y - sum_j beta_r[j] * X_j; else point S_E0 to S_E_U
-    _ld_s(asm, 9, S_FLAGS)
-    asm.tbz(9, 0, "_e0_use_eu")
-    _ld_s(asm, 0, S_E0)
-    _ld_s(asm, 1, S_IN_Y)
-    asm.mov(2, 19)
-    asm.bl("_copy_neon")
-
-    _ld_s(asm, 22, S_BETA_R)
-    _ld_s(asm, 23, S_E0)
-    asm.movz(25, 0)
-    asm.label("_e0_col")
-    asm.cmp(25, 20)
-    asm.b_cond("ge", "_e0_ready")
-    asm.ldr_d_reg_lsl3(0, 22, 25)
-    asm.fneg_d(0, 0)
-    asm.mov(0, 23)
-    asm.mul(9, 25, 19)
-    asm.add(1, 21, 9, shift_lsl=3)
-    asm.mov(2, 19)
-    asm.bl("_axpy_neon")
-    asm.add_imm(25, 25, 1)
-    asm.b("_e0_col")
-
-    asm.label("_e0_use_eu")
-    _ld_s(asm, 9, S_E_U)
-    _st_s(asm, 9, S_E0)
-
-    asm.label("_e0_ready")
-    # 4) Column-by-column cluster scatter into S_u, S0, Q (all sequential reads!)
-    _ld_s(asm, 21, S_IN_X)
-    _ld_s(asm, 22, S_IN_CL)
-    _ld_s(asm, 23, S_E_U)
-    _ld_s(asm, 24, S_E0)
-    _ld_s(asm, 25, S_W_OBS)
-
-    asm.movz(26, 0)  # j = 0..K-1
-    asm.label("_scat_col")
-    asm.cmp(26, 20)
-    asm.b_cond("ge", "_scat_done")
-    asm.mul(9, 26, 19)
-    asm.add(10, 21, 9, shift_lsl=3)  # X_j ptr
-    _ld_s(asm, 11, S_SU)
-    _ld_s(asm, 12, S_S0)
-    _ld_s(asm, 13, S_Q)
-    asm.add(11, 11, 26, shift_lsl=3)  # S_u[0, j]
-    asm.add(12, 12, 26, shift_lsl=3)  # S0[0, j]
-    asm.add(13, 13, 26, shift_lsl=3)  # Q[0, j]
-    asm.lsl_imm(14, 20, 3)  # row stride = K * 8
+    _ld_s(asm, 22, S_IN_Y)
+    _ld_s(asm, 23, S_IN_CL)
+    _ld_s(asm, 24, S_BETA)
+    _ld_s(asm, 25, S_C_VEC)
+    _ld_s(asm, 26, S_BETA_R)
+    asm.lsl_imm(27, 19, 3)  # col stride = N * 8
+    asm.lsl_imm(14, 20, 3)  # cluster row stride = K * 8
 
     asm.movz(15, 0)  # i = 0..N-1
-    asm.label("_scat_i")
-    asm.cmp(15, 19)
-    asm.b_cond("ge", "_scat_col_next")
-    asm.ldr_w_reg_lsl2(4, 22, 15)  # g = cl[i]
-    asm.mul(5, 4, 14)  # byte offset = g * K * 8
-    asm.ldr_d_reg_lsl3(0, 10, 15)  # xij
-    asm.ldr_d_reg_lsl3(1, 23, 15)  # e_u[i]
-    asm.ldr_d_reg_lsl3(2, 24, 15)  # e0[i]
-    asm.ldr_d_reg_lsl3(3, 25, 15)  # w_obs[i]
+    asm.label("_scat_gen_i")
+    asm.movi_2d_zero(0)  # yhat
+    asm.movi_2d_zero(1)  # wi
+    asm.movi_2d_zero(2)  # yhat_r
+    asm.add(9, 21, 15, shift_lsl=3)  # &X[0, i]
+    asm.movz(4, 0)  # j = 0..K-1
+    asm.label("_scat_gen_dot")
+    asm.ldr_d(3, 9, 0)
+    asm.add(9, 9, 27)
+    asm.ldr_d_reg_lsl3(4, 24, 4)
+    asm.ldr_d_reg_lsl3(5, 25, 4)
+    asm.ldr_d_reg_lsl3(6, 26, 4)
+    asm.fmadd_d(0, 3, 4, 0)
+    asm.fmadd_d(1, 3, 5, 1)
+    asm.fmadd_d(2, 3, 6, 2)
+    asm.add_imm(4, 4, 1)
+    asm.cmp(4, 20)
+    asm.b_cond("lo", "_scat_gen_dot")
 
-    asm.add(6, 11, 5)
-    asm.ldr_d(4, 6, 0)
-    asm.fmadd_d(4, 0, 1, 4)
-    asm.str_d(4, 6, 0)
+    asm.ldr_d_reg_lsl3(3, 22, 15)  # y[i]
+    asm.fsub_d(0, 3, 0)  # d0 = ei
+    asm.fsub_d(2, 3, 2)  # d2 = e0i (d1 = wi)
 
-    asm.add(6, 12, 5)
-    asm.ldr_d(4, 6, 0)
-    asm.fmadd_d(4, 0, 2, 4)
-    asm.str_d(4, 6, 0)
+    asm.ldr_w_reg_lsl2(5, 23, 15)  # g = cl[i]
+    asm.mul(5, 5, 14)  # g * K * 8
+    _ld_s(asm, 10, S_SU)
+    _ld_s(asm, 11, S_S0)
+    _ld_s(asm, 12, S_Q)
+    asm.add(10, 10, 5)
+    asm.add(11, 11, 5)
+    asm.add(12, 12, 5)
 
-    asm.add(6, 13, 5)
-    asm.ldr_d(4, 6, 0)
-    asm.fmadd_d(4, 0, 3, 4)
-    asm.str_d(4, 6, 0)
+    asm.add(9, 21, 15, shift_lsl=3)
+    asm.movz(4, 0)
+    asm.label("_scat_gen_upd")
+    asm.ldr_d(3, 9, 0)
+    asm.add(9, 9, 27)
+    asm.ldr_d_reg_lsl3(4, 10, 4)
+    asm.fmadd_d(4, 3, 0, 4)
+    asm.str_d_reg_lsl3(4, 10, 4)
+    asm.ldr_d_reg_lsl3(5, 11, 4)
+    asm.fmadd_d(5, 3, 2, 5)
+    asm.str_d_reg_lsl3(5, 11, 4)
+    asm.ldr_d_reg_lsl3(6, 12, 4)
+    asm.fmadd_d(6, 3, 1, 6)
+    asm.str_d_reg_lsl3(6, 12, 4)
+    asm.add_imm(4, 4, 1)
+    asm.cmp(4, 20)
+    asm.b_cond("lo", "_scat_gen_upd")
 
     asm.add_imm(15, 15, 1)
-    asm.b("_scat_i")
-
-    asm.label("_scat_col_next")
-    asm.add_imm(26, 26, 1)
-    asm.b("_scat_col")
+    asm.cmp(15, 19)
+    asm.b_cond("lo", "_scat_gen_i")
 
     asm.label("_scat_done")
     # Compute V0_unscaled = sum_g (c . S_u[g])^2
     _ld_s(asm, 21, S_G)
     _ld_s(asm, 22, S_SU)
     _ld_s(asm, 23, S_C_VEC)
-    asm.eor_v16b(10, 10, 10)  # d10 = V0_unscaled = 0.0
+    asm.movi_2d_zero(10)  # d10 = V0_unscaled = 0.0
     asm.movz(4, 0)  # g
     asm.label("_v0_g")
     asm.cmp(4, 21)
     asm.b_cond("ge", "_v0_done")
     asm.mul(8, 4, 20)
     asm.add(9, 22, 8, shift_lsl=3)  # S_u[g]
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.movz(5, 0)
     asm.label("_v0_j")
     asm.cmp(5, 20)
@@ -1072,7 +1175,7 @@ def _emit_stage2_collapse(asm: Arm64Asm) -> None:
     _ld_s(asm, 26, S_SW)
     _ld_s(asm, 27, S_H_MAT)
 
-    asm.eor_v16b(10, 10, 10)  # d10 = C0 = 0.0
+    asm.movi_2d_zero(10)  # d10 = C0 = 0.0
     _ld_s(asm, 15, S_C_VEC)
 
     asm.movz(4, 0)  # g = 0..G-1
@@ -1083,7 +1186,7 @@ def _emit_stage2_collapse(asm: Arm64Asm) -> None:
     # a_g = S0[g] . c
     asm.mul(8, 4, 20)
     asm.add(9, 22, 8, shift_lsl=3)  # S0[g]
-    asm.eor_v16b(8, 8, 8)  # d8 = a_g
+    asm.movi_2d_zero(8)  # d8 = a_g
     asm.movz(5, 0)
     asm.label("_col_a")
     asm.cmp(5, 20)
@@ -1111,7 +1214,7 @@ def _emit_stage2_collapse(asm: Arm64Asm) -> None:
     asm.ldr_d_reg_lsl3(0, 9, 5)
     asm.str_d_reg_lsl3(0, 12, 5)
     # P[g, j] = sum_m Q[g, m] * XtX_inv[m * K + j]
-    asm.eor_v16b(1, 1, 1)
+    asm.movi_2d_zero(1)
     asm.movz(6, 0)
     asm.label("_col_p_m")
     asm.cmp(6, 20)
@@ -1172,8 +1275,8 @@ def _emit_eval_tu_general_subroutine(asm: Arm64Asm) -> None:
     _ld_s(asm, 13, S_H_MAT)
 
     # num = c . T, ut = U . T (2-wide NEON)
-    asm.eor_v16b(0, 0, 0)  # num_v
-    asm.eor_v16b(1, 1, 1)  # ut_v
+    asm.movi_2d_zero(0)  # num_v
+    asm.movi_2d_zero(1)  # ut_v
     asm.lsr_imm(4, 9, 1)  # K_pad / 2
     asm.mov(5, 10)
     asm.mov(6, 11)
@@ -1190,13 +1293,13 @@ def _emit_eval_tu_general_subroutine(asm: Arm64Asm) -> None:
     asm.faddp_d(1, 1)  # d1 = ut
 
     # tht = sum_i T[i] * (H[i, :] . T)
-    asm.eor_v16b(5, 5, 5)  # d5 = tht
+    asm.movi_2d_zero(5)  # d5 = tht
     asm.movz(4, 0)  # i = 0..K_pad-1
     asm.mov(6, 13)  # H_row ptr
     asm.label("_evg_hi")
     asm.cmp(4, 9)
     asm.b_cond("ge", "_evg_cmp")
-    asm.eor_v16b(2, 2, 2)  # row_dot
+    asm.movi_2d_zero(2)  # row_dot
     asm.lsr_imm(5, 9, 1)
     asm.mov(7, 10)  # T ptr
     asm.label("_evg_hj")
@@ -1216,18 +1319,14 @@ def _emit_eval_tu_general_subroutine(asm: Arm64Asm) -> None:
     asm.fadd_d(1, 1, 1)  # 2 * ut
     asm.fsub_d(6, 6, 1)  # C0 - 2*ut
     asm.fadd_d(6, 6, 5)  # den_sq = C0 - 2*ut + tht
-    asm.fcmp_d_zero(6)
-    asm.b_cond("le", "_evg_no")  # non-positive or NaN den_sq never counts as exceedance
     asm.fmul_d(0, 0, 0)  # num^2
     _ld_sd(asm, 7, S_THRESH)
     asm.fmul_d(7, 7, 6)  # thresh * den_sq
+    asm.fcmp_d_zero(6)
+    asm.cset(0, "gt")
     asm.fcmp_d(0, 7)
-    asm.b_cond("gt", "_evg_yes")
-    asm.label("_evg_no")
-    asm.movz(0, 0)
-    asm.ret()
-    asm.label("_evg_yes")
-    asm.movz(0, 1)
+    asm.cset(4, "gt")
+    asm.and_reg(0, 0, 4)
     asm.ret()
 
 
@@ -1279,8 +1378,6 @@ def _emit_stage3a_exact_gray(asm: Arm64Asm) -> None:
     asm.movz(27, 0)  # exceed_cnt = 0
 
     asm.label("_gray_loop")
-    asm.cmp(26, 25)
-    asm.b_cond("ge", "_gray_done")
     asm.cbz(26, "_gray_eval")
 
     # gflip = ctz(m) via RBIT + CLZ (2 instructions!)
@@ -1324,15 +1421,15 @@ def _emit_stage3a_exact_gray(asm: Arm64Asm) -> None:
     asm.bl("_eval_tu_general")
     asm.add(27, 27, 0, shift_lsl=1)  # exceed_cnt += 2 * exceed (symmetric ±v pair)
     asm.add_imm(26, 26, 1)
-    asm.b("_gray_loop")
+    asm.cmp(26, 25)
+    asm.b_cond("lo", "_gray_loop")
 
-    asm.label("_gray_done")
     _st_s(asm, 27, S_EXCEED_CNT)
     asm.b("_stage3_done")
 
     # Helper: full refresh T = sum_g sgn[g]*S[g], U = sum_g sgn[g]*W[g]
     asm.label("_gray_refresh_tu")
-    asm.eor_v16b(0, 0, 0)
+    asm.movi_2d_zero(0)
     asm.mov(12, 23)
     asm.mov(13, 24)
     asm.lsr_imm(14, 20, 1)
@@ -1409,33 +1506,38 @@ def _emit_stage3b_mc_neon(asm: Arm64Asm) -> None:
     asm.cmp_imm(21, 6)
     asm.b_cond("ne", "_mc_general")
 
-    # ---- FAST PATH (K <= 6, K_pad == 6): T in v16..v18, U in v19..v21, c in v22..v24 ----
+    # ---- FAST PATH (K <= 6, K_pad == 6): ALL 18 vectors of H + c + C0 + thresh hoisted in v0..v30! ----
+    #   d0=C0, d1=thresh, v2..v4=c[0..5], v5..v7 & v16..v30=H[0..35] (zero H memory loads in loop!),
+    #   v8..v10=T[0..5], v11..v13=U[0..5], v14=smask/num, v15/v31=ldp scratch / ut / tht.
+    _ld_sd(asm, 0, S_C0)
+    _ld_sd(asm, 1, S_THRESH)
     _ld_s(asm, 9, S_C_VEC)
-    asm.ldp_q(22, 23, 9, 0)
-    asm.ldr_q(24, 9, 32)
-    _ld_sd(asm, 25, S_C0)
-    _ld_sd(asm, 26, S_THRESH)
-    _ld_s(asm, 14, S_H_MAT)  # x14 = H_MAT (6x6 = 288 B, L1-resident!)
-
-    # x13 = n_chunks = (G + 63) >> 6
-    asm.add_imm(13, 20, 63)
-    asm.lsr_imm(13, 13, 6)
+    asm.ldp_q(2, 3, 9, 0)
+    asm.ldr_q(4, 9, 32)
+    _ld_s(asm, 14, S_H_MAT)
+    asm.ldp_q(5, 6, 14, 0)
+    asm.ldp_q(7, 16, 14, 32)
+    asm.ldp_q(17, 18, 14, 64)
+    asm.ldp_q(19, 20, 14, 96)
+    asm.ldp_q(21, 22, 14, 128)
+    asm.ldp_q(23, 24, 14, 160)
+    asm.ldp_q(25, 26, 14, 192)
+    asm.ldp_q(27, 28, 14, 224)
+    asm.ldp_q(29, 30, 14, 256)
 
     asm.movz(27, 0)  # exceed_cnt = 0
-    asm.movz(12, 0)  # b = 0..B-1
+    asm.mov(12, 19)  # remaining draws b_rem = B (validated > 0)
     asm.movz(11, 1)  # rng_idx = 1 (increments by 1 per chunk!)
+    asm.movz(13, 64)  # chunk cap = 64
 
     asm.label("_mcf_b")
-    asm.cmp(12, 19)
-    asm.b_cond("ge", "_mcf_done")
-
-    # Zero T (v16..v18) and U (v19..v21)
-    asm.eor_v16b(16, 16, 16)
-    asm.eor_v16b(17, 17, 17)
-    asm.eor_v16b(18, 18, 18)
-    asm.eor_v16b(19, 19, 19)
-    asm.eor_v16b(20, 20, 20)
-    asm.eor_v16b(21, 21, 21)
+    # Zero T (v8..v10) and U (v11..v13) via zero-latency movi.2d #0 (no false dependencies!)
+    asm.movi_2d_zero(8)
+    asm.movi_2d_zero(9)
+    asm.movi_2d_zero(10)
+    asm.movi_2d_zero(11)
+    asm.movi_2d_zero(12)
+    asm.movi_2d_zero(13)
 
     asm.mov(10, 22)  # x10 = SW cursor
     asm.mov(9, 20)  # x9 = remaining clusters G
@@ -1446,116 +1548,101 @@ def _emit_stage3b_mc_neon(asm: Arm64Asm) -> None:
     asm.add_imm(11, 11, 1)
 
     # chunk_len = min(rem_G, 64) in x7
-    asm.movz(7, 64)
-    asm.cmp(9, 7)
-    asm.csel(7, 9, 7, "lt")
+    asm.cmp(9, 13)
+    asm.csel(7, 9, 13, "lt")
     asm.sub(9, 9, 7)
 
     asm.label("_mcf_g")
     # Branchless sign mask: bit 0 -> bit 63, broadcast across 2x FP64 lanes
     asm.lsl_imm(6, 8, 63)
-    asm.dup_2d_gp(7, 6)  # v7.2d = sign flip mask (0x0 or 0x8000...)
+    asm.dup_2d_gp(14, 6)  # v14.2d = sign flip mask (0x0 or 0x8000...)
     asm.lsr_imm(8, 8, 1)
 
-    # Load 96-byte SW[g] = (S0[0..5], W[0..5]) in 3 paired 256-bit loads!
-    asm.ldp_q_post(0, 1, 10, 32)  # q0=S[0..1], q1=S[2..3]
-    asm.ldp_q_post(2, 3, 10, 32)  # q2=S[4..5], q3=W[0..1]
-    asm.ldp_q_post(4, 5, 10, 32)  # q4=W[2..3], q5=W[4..5]
+    # Load 96-byte SW[g] = (S0[0..5], W[0..5]) in 3 paired 256-bit loads + branchless sign-flip add
+    asm.ldp_q_post(15, 31, 10, 32)  # q15=S[0..1], q31=S[2..3]
+    asm.eor_v16b(15, 15, 14)
+    asm.fadd_2d(8, 8, 15)
+    asm.eor_v16b(31, 31, 14)
+    asm.fadd_2d(9, 9, 31)
 
-    # Zero-multiply branchless sign flip + NEON FP64 accumulate!
-    asm.eor_v16b(0, 0, 7)
-    asm.eor_v16b(1, 1, 7)
-    asm.eor_v16b(2, 2, 7)
-    asm.eor_v16b(3, 3, 7)
-    asm.eor_v16b(4, 4, 7)
-    asm.eor_v16b(5, 5, 7)
+    asm.ldp_q_post(15, 31, 10, 32)  # q15=S[4..5], q31=W[0..1]
+    asm.eor_v16b(15, 15, 14)
+    asm.fadd_2d(10, 10, 15)
+    asm.eor_v16b(31, 31, 14)
+    asm.fadd_2d(11, 11, 31)
 
-    asm.fadd_2d(16, 16, 0)
-    asm.fadd_2d(17, 17, 1)
-    asm.fadd_2d(18, 18, 2)
-    asm.fadd_2d(19, 19, 3)
-    asm.fadd_2d(20, 20, 4)
-    asm.fadd_2d(21, 21, 5)
+    asm.ldp_q_post(15, 31, 10, 32)  # q15=W[2..3], q31=W[4..5]
+    asm.eor_v16b(15, 15, 14)
+    asm.fadd_2d(12, 12, 15)
+    asm.eor_v16b(31, 31, 14)
+    asm.fadd_2d(13, 13, 31)
 
     asm.subs_imm(7, 7, 1)
     asm.b_cond("ne", "_mcf_g")
     asm.cbnz(9, "_mcf_chunk")
 
-    # Compute num = c . T (v22..v24 . v16..v18) and ut = U . T (v19..v21 . v16..v18)
-    asm.fmul_2d(0, 22, 16)
-    asm.fmla_2d(0, 23, 17)
-    asm.fmla_2d(0, 24, 18)
-    asm.faddp_d(0, 0)  # d0 = num
+    # Compute num = c . T (d14) and ut = U . T (d15)
+    asm.fmul_2d(14, 2, 8)
+    asm.fmla_2d(14, 3, 9)
+    asm.fmla_2d(14, 4, 10)
+    asm.faddp_d(14, 14)  # d14 = num
 
-    asm.fmul_2d(1, 19, 16)
-    asm.fmla_2d(1, 20, 17)
-    asm.fmla_2d(1, 21, 18)
-    asm.faddp_d(1, 1)  # d1 = ut
+    asm.fmul_2d(15, 11, 8)
+    asm.fmla_2d(15, 12, 9)
+    asm.fmla_2d(15, 13, 10)
+    asm.faddp_d(15, 15)  # d15 = ut
 
-    # Compute tht = T' H T directly in NEON registers (unrolled 6 rows, 3 q-loads per row!)
-    # Store T to S_T_VEC briefly (3 stores = 48 B L1) to read scalar T[i], or extract via lanes:
-    # Even faster: extract T[0..5] directly from v16..v18!
-    #   Row 0..1: h_pair = [H0.T, H1.T] -> fmul with v16!
-    #   Row 2..3: h_pair = [H2.T, H3.T] -> fmla with v17!
-    #   Row 4..5: h_pair = [H4.T, H5.T] -> fmla with v18!
-    # Zero memory writes! Only sequential L1 reads from H_MAT (x14)!
-    asm.mov(5, 14)  # H cursor
-    asm.eor_v16b(10, 10, 10)  # v10 = tht_vec
+    # Compute tht = T' H T purely in registers (zero memory loads! v11..v13 free after ut!)
+    h_rows = [
+        ((5, 6, 7), (16, 17, 18), 8, True),
+        ((19, 20, 21), (22, 23, 24), 9, False),
+        ((25, 26, 27), (28, 29, 30), 10, False),
+    ]
+    for (r0a, r0b, r0c), (r1a, r1b, r1c), t_vreg, is_first in h_rows:
+        asm.fmul_2d(11, r0a, 8)
+        asm.fmla_2d(11, r0b, 9)
+        asm.fmla_2d(11, r0c, 10)
+        asm.faddp_d(11, 11)
+        asm.fmul_2d(12, r1a, 8)
+        asm.fmla_2d(12, r1b, 9)
+        asm.fmla_2d(12, r1c, 10)
+        asm.faddp_d(12, 12)
+        asm.ins_d_from_d0(11, 1, 12)
+        if is_first:
+            asm.fmul_2d(31, 11, t_vreg)
+        else:
+            asm.fmla_2d(31, 11, t_vreg)
 
-    # Macro-unroll 3 pairs of rows (0-1 -> v16, 2-3 -> v17, 4-5 -> v18)
-    for t_vreg in (16, 17, 18):
-        # Even row -> d6
-        asm.ldp_q_post(2, 3, 5, 32)
-        asm.ldr_q_post(4, 5, 16)
-        asm.fmul_2d(6, 2, 16)
-        asm.fmla_2d(6, 3, 17)
-        asm.fmla_2d(6, 4, 18)
-        asm.faddp_d(6, 6)
-        # Odd row -> d7
-        asm.ldp_q_post(2, 3, 5, 32)
-        asm.ldr_q_post(4, 5, 16)
-        asm.fmul_2d(7, 2, 16)
-        asm.fmla_2d(7, 3, 17)
-        asm.fmla_2d(7, 4, 18)
-        asm.faddp_d(7, 7)
-        # Pack [d6, d7] into v6.2d and fmla with T_pair
-        asm.ins_d_from_d0(6, 1, 7)
-        asm.fmla_2d(10, 6, t_vreg)
+    asm.faddp_d(31, 31)  # d31 = tht
 
-    asm.faddp_d(10, 10)  # d10 = tht
+    # den_sq = C0 - 2*ut + tht; 100% branchless NaN/Inf-safe exceedance increment
+    asm.fadd_d(15, 15, 15)  # 2*ut
+    asm.fsub_d(11, 0, 15)  # C0 - 2*ut
+    asm.fadd_d(11, 11, 31)  # d11 = den_sq
+    asm.fmul_d(14, 14, 14)  # d14 = num^2
+    asm.fmul_d(12, 1, 11)  # d12 = thresh * den_sq
+    asm.fcmp_d_zero(11)
+    asm.cset(4, "gt")
+    asm.fcmp_d(14, 12)
+    asm.cset(5, "gt")
+    asm.and_reg(4, 4, 5)
+    asm.add(27, 27, 4)
 
-    # den_sq = C0 - 2*ut + tht
-    asm.fadd_d(1, 1, 1)  # 2*ut
-    asm.fsub_d(2, 25, 1)  # C0 - 2*ut
-    asm.fadd_d(2, 2, 10)  # den_sq
-    asm.fcmp_d_zero(2)
-    asm.b_cond("le", "_mcf_next_b")  # non-positive or NaN den_sq never counts as exceedance
-    asm.fmul_d(0, 0, 0)  # num^2
-    asm.fmul_d(3, 26, 2)  # thresh * den_sq
-    asm.fcmp_d(0, 3)
-    asm.b_cond("le", "_mcf_next_b")  # <= or NaN -> skip
-    asm.add_imm(27, 27, 1)
+    asm.subs_imm(12, 12, 1)
+    asm.b_cond("ne", "_mcf_b")
 
-    asm.label("_mcf_next_b")
-    asm.add_imm(12, 12, 1)
-    asm.b("_mcf_b")
-
-    asm.label("_mcf_done")
     _st_s(asm, 27, S_EXCEED_CNT)
     asm.b("_stage3_done")
 
     # ---- GENERAL FALLBACK PATH (7 <= K <= 16, K_pad even) ----
     asm.label("_mc_general")
     asm.movz(27, 0)  # exceed_cnt
-    asm.movz(12, 0)  # b = 0..B-1
+    asm.mov(12, 19)  # b_rem = B (validated > 0)
     asm.movz(11, 1)  # rng_idx = 1
 
     asm.label("_mcg_b")
-    asm.cmp(12, 19)
-    asm.b_cond("ge", "_mcg_done")
-
-    # Zero T_VEC and U_VEC
-    asm.eor_v16b(0, 0, 0)
+    # Zero T_VEC and U_VEC via movi.2d #0
+    asm.movi_2d_zero(0)
     _ld_s(asm, 4, S_T_VEC)
     _ld_s(asm, 5, S_U_VEC)
     asm.lsr_imm(6, 21, 1)
@@ -1602,15 +1689,14 @@ def _emit_stage3b_mc_neon(asm: Arm64Asm) -> None:
     asm.b_cond("ne", "_mcg_g")
     asm.cbnz(9, "_mcg_chunk")
 
-    # Preserve b (x12) and rng_idx (x11) around _eval_tu_general
+    # Preserve b_rem (x12) and rng_idx (x11) around _eval_tu_general
     asm.stp_pre(11, 12, SP, -16)
     asm.bl("_eval_tu_general")
     asm.ldp_post(11, 12, SP, 16)
     asm.add(27, 27, 0)
-    asm.add_imm(12, 12, 1)
-    asm.b("_mcg_b")
+    asm.subs_imm(12, 12, 1)
+    asm.b_cond("ne", "_mcg_b")
 
-    asm.label("_mcg_done")
     _st_s(asm, 27, S_EXCEED_CNT)
 
 
@@ -1742,8 +1828,6 @@ def build_silicon_boottest(out_path: pathlib.Path) -> dict:
 
     # Subroutines
     _emit_dot_neon_subroutine(asm)
-    _emit_axpy_neon_subroutine(asm)
-    _emit_copy_neon_subroutine(asm)
     _emit_gauss_jordan_subroutine(asm)
     _emit_eval_tu_general_subroutine(asm)
     emit_print_f64_17_subroutine(asm, "_print_f64_17")
